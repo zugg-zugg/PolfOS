@@ -52,6 +52,7 @@ export function createMines({ os, onSignedOut }) {
   const inPlay = h("div", {}, "Loading…");
   const balanceEl = h("b", {}, "…");
   const maxWin = h("div", {}, "Max win: —");
+  const bonusEl = h("div", { class: "bonus" });
   const fairEl = h("div", {}, "Fair ✔");
 
   const el = h("div", { class: "pc plinkko mines" },
@@ -70,7 +71,7 @@ export function createMines({ os, onSignedOut }) {
         h("div", { class: "row" }, "Mines:", minesSel),
         h("div", { class: "row" }, "Odds:", odds)),
       h("div", {}, bigButton, h("div", { class: "mbtns" }, randomButton, clearButton), autoBox, recent)),
-    h("div", { class: "status" }, inPlay, h("div", {}, "Balance: ", balanceEl), maxWin, fairEl));
+    h("div", { class: "status" }, inPlay, h("div", {}, "Balance: ", balanceEl), bonusEl, maxWin, fairEl));
 
   let cfg = null;
   let round = null; // the open round, as the server shows it
@@ -154,6 +155,7 @@ export function createMines({ os, onSignedOut }) {
       minesSel.value = String(round.mines);
       setBet(round.amount);
     }
+    showBonus(r.bonus);
     autoBox.hidden = !r.autoBet;
     autoCount.max = String(r.maxAutoRounds);
     fairEl.textContent = `Fair ✔ nonce ${r.seeds.nonce}`;
@@ -218,6 +220,16 @@ export function createMines({ os, onSignedOut }) {
       const why = { cleared: "You cleared the board!", capped: "You reached the casino's top prize for one round.", stale: "The round was left too long, so it was cashed out for you.", void: "The round was left too long before any tile, so your bet came back.", admin: "An admin closed the round." }[res.outcome];
       if (why) os.balloon("Mines", `${why} ${res.payout ? `Paid ${num(res.payout)} chips.` : ""}`);
     }
+  }
+
+  /** What a win earns on top: the VIP level's bonus and the full punch card's (as in Plinkko). */
+  function showBonus(b) {
+    if (!b) return;
+    const pctBp = (bp) => `${Number((bp / 100).toFixed(2))} %`;
+    const parts = [b.vipBp ? `${b.vip} +${pctBp(b.vipBp)}` : "", b.fullCardBp ? `Full card +${pctBp(b.fullCardBp)}` : ""].filter(Boolean);
+    bonusEl.textContent = parts.length ? `Win bonus: ${parts.join(" · ")}` : `VIP: ${b.vip}`;
+    bonusEl.title = parts.length ? "Paid on top of your winnings (profit), as its own line. The round itself is unchanged and still verifies." : "Reach Silver for a bonus on every win.";
+    bonusEl.classList.toggle("on", parts.length > 0);
   }
 
   function onTile(i) {
@@ -329,7 +341,7 @@ export function createMines({ os, onSignedOut }) {
       next.textContent = round.nextMultiplierBp ? `Next tile: ${mult(round.nextMultiplierBp)} · ${pct(round.nextChance)} safe` : "";
     } else if (r?.result) {
       ledMult.textContent = mult(r.result.multiplierBp);
-      pays.textContent = r.result.outcome === "bust" ? `BOOM! −${num(r.amount)} chips` : `+${num(r.result.net)} chips (paid ${num(r.result.payout)})`;
+      pays.textContent = r.result.outcome === "bust" ? `BOOM! −${num(r.amount)} chips` : `+${num(r.result.net)} chips (paid ${num(r.result.payout)}${r.result.bonus ? ` + ${num(r.result.bonus)} bonus` : ""})`;
       next.textContent = "";
     } else {
       ledMult.textContent = "1.00×";
@@ -368,6 +380,8 @@ export function createMines({ os, onSignedOut }) {
   const onSeeds = () => void load();
   window.addEventListener("pc:seeds", onSeeds);
   void load();
+  // The casino theme admins pick (the lobby keeps it fresh while it is open).
+  api("/api/casino/theme").then((t) => (document.body.dataset.casinoTheme = t.theme || "classic"), () => {});
   return {
     el,
     close() {

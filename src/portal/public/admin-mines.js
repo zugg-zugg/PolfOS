@@ -6,7 +6,7 @@ import { h } from "./lib.js";
 const n = (v) => Number(v).toLocaleString();
 const pct = (x) => `${(x * 100).toFixed(2)} %`;
 const mult = (bp) => `${(bp / 10_000).toFixed(2)}×`;
-const OUTCOMES = { cashout: "Cashed out", cleared: "Cleared the board", capped: "Hit a cap", bust: "Hit a mine", stale: "Stale: cashed out", void: "Stale: bet returned", admin: "Closed by an admin" };
+const OUTCOMES = { cashout: "Cashed out", cleared: "Cleared the board", capped: "Hit a cap", bust: "Hit a mine", stale: "Stale: cashed out", void: "Bet returned (no tile turned)", admin: "Closed by an admin or a season end" };
 
 /** `m` is GET /api/admin/casino/mines; `act(path, payload, done)` runs a change and redraws the tab. */
 export function minesSection(m, act) {
@@ -27,8 +27,8 @@ export function minesSection(m, act) {
     h("span", { class: "cp-setting" }, `${label}: `, h("b", {}, m.settings[key] ? on : off)),
     h("button", { class: "btn primary", type: "button", onclick: () => save({ [key]: m.settings[key] ? 0 : 1 }) }, m.settings[key] ? `Switch off` : `Switch on`));
 
-  const takings = (label, r) => h("tr", {}, h("td", {}, label), h("td", {}, n(r.bets)), h("td", {}, n(r.wagered)), h("td", {}, n(r.paid)),
-    h("td", {}, n(r.wagered - r.paid)), h("td", { title: "1 − paid ÷ wagered. Swings a lot over few rounds." }, pct(r.edge)));
+  const takings = (label, r) => h("tr", {}, h("td", {}, label), h("td", {}, n(r.bets)), h("td", {}, n(r.wagered)), h("td", {}, n(r.paid)), h("td", {}, n(r.bonus ?? 0)),
+    h("td", {}, n(r.wagered - r.paid - (r.bonus ?? 0))), h("td", { title: "1 − paid ÷ wagered. Swings a lot over few rounds." }, pct(r.edge)));
 
   return h("fieldset", { class: "group" }, h("legend", {}, "Mines"),
     toggle("enabled", "Game", "Open", "Closed (open rounds can still be finished)"),
@@ -47,8 +47,8 @@ export function minesSection(m, act) {
     field("actionsPerSecond", "Clicks per player per second", "", "Starts, tiles and cash-outs past this are refused (and logged)."),
 
     h("h4", {}, "Takings"),
-    h("table", { class: "cp-table" }, h("tr", {}, ["Period", "Rounds", "Wagered", "Paid", "House won", "Real edge"].map((t) => h("th", {}, t))),
-      takings("24 hours", m.takings.day), takings("7 days", m.takings.week), takings("All time", m.takings.all)),
+    h("table", { class: "cp-table" }, h("tr", {}, ["Period", "Rounds", "Wagered", "Paid", "Bonuses", "House won", "Real edge"].map((t) => h("th", {}, t))),
+      takings("24 hours", m.takings.day), takings("7 days", m.takings.week), takings("This season", m.takings.season), takings("All time", m.takings.all)),
     m.outcomes.length ? h("div", { class: "muted" }, "How rounds ended: ", m.outcomes.map((o) => `${OUTCOMES[o.status] ?? o.status} ${n(o.rounds)}`).join(" · ")) : null,
 
     h("h4", {}, `Open rounds (${m.open.length})${m.open.length ? ` · ${n(m.atRisk)} chips in play` : ""}`),

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Log } from "../core/log.ts";
-import { type Casino, CasinoError } from "./casino.ts";
+import { bonusOn, type Casino, CasinoError, vipLevel, vipLevels } from "./casino.ts";
 import { BP, MAX_MINES, MIN_MINES, mineTiles, multiplierBp, multiplierTable, payoutFor, safeChance, TILES, validTile } from "./mines.ts";
 import { type CasinoStore, InsufficientFunds, type Seed } from "./store.ts";
 
@@ -76,6 +76,8 @@ export interface RoundResult {
   bustTile: number | null;
   multiplierBp: number;
   payout: number;
+  /** VIP and full-card bonus paid on top. */
+  bonus: number;
   net: number;
   capped: boolean;
   betId: number;
@@ -110,6 +112,10 @@ export class MinesGame {
       this.#emit([["bet.rejected", userId, { game: "mines", action: "seed-rotate", reason: "round-open", roundId: open.id }]]);
       return "Finish your Mines round before changing seeds.";
     });
+    // A season ending settles every open round by the stale rule, so the standings include it.
+    this.#casino.onSeasonEnd((at) => {
+      for (const r of this.#rounds("WHERE status = 'open'")) this.#close(r.id, "admin", { reason: "season-end" }, at);
+    });
   }
 
   // ---- settings ----
@@ -139,6 +145,7 @@ export class MinesGame {
 
   /** What the game window needs: the rules, the multipliers at today's edge, and the player's open round. */
   state(userId: string) {
+    this.#casino.tick(); // a season past its end time ends first (and settles open rounds)
     this.sweepStale();
     const s = this.settings();
     const open = this.openRound(userId);
@@ -158,6 +165,7 @@ export class MinesGame {
       tables: Object.fromEntries(Array.from({ length: MAX_MINES }, (_, i) => [i + 1, multiplierTable(i + 1, s.houseEdgeBp)])),
       balance: this.#store.balance(userId),
       seeds: this.#casino.seeds(userId),
+      bonus: this.#casino.winBonus(userId),
       round: open ? this.#view(open) : null,
     };
   }
@@ -168,6 +176,7 @@ export class MinesGame {
   start(userId: string, input: { amount: number; mines: number }, ctx: Context = {}) {
     const requestId = ctx.requestId ?? randomUUID();
     const t = this.#now();
+    this.#casino.tick(); // a season past its end time ends first (and settles open rounds)
     this.sweepStale();
     this.#checkStart(userId, input, "start", requestId, ctx, t);
     this.#casino.seeds(userId); // makes sure the player has seeds
@@ -183,6 +192,7 @@ export class MinesGame {
   reveal(userId: string, input: { roundId?: number; tile: number }, ctx: Context = {}) {
     const requestId = ctx.requestId ?? randomUUID();
     const t = this.#now();
+    this.#casino.tick(); // a season past its end time ends first (and settles open rounds)
     this.sweepStale();
     const reject = this.#rejecter(userId, "reveal", requestId, ctx, input);
     const refuse = this.#rejecter(userId, "reveal", requestId, ctx, input, true);
@@ -205,6 +215,7 @@ export class MinesGame {
   cashOut(userId: string, input: { roundId?: number } = {}, ctx: Context = {}) {
     const requestId = ctx.requestId ?? randomUUID();
     const t = this.#now();
+    this.#casino.tick(); // a season past its end time ends first (and settles open rounds)
     this.sweepStale();
     const reject = this.#rejecter(userId, "cashout", requestId, ctx, input);
     const refuse = this.#rejecter(userId, "cashout", requestId, ctx, input, true);
@@ -229,6 +240,7 @@ export class MinesGame {
   auto(userId: string, input: { amount: number; mines: number; tiles: number[] }, ctx: Context = {}) {
     const requestId = ctx.requestId ?? randomUUID();
     const t = this.#now();
+    this.#casino.tick(); // a season past its end time ends first (and settles open rounds)
     this.sweepStale();
     const reject = this.#rejecter(userId, "auto", requestId, ctx, input);
     if (this.setting("autoBet") !== 1) reject(403, "Auto-bet is switched off right now.", "auto-off");
@@ -297,18 +309,19 @@ export class MinesGame {
 
   /** For the Control Panel: the settings, Mines takings and the open rounds. */
   admin() {
+    this.#casino.tick(); // a season past its end time ends first (and settles open rounds)
     this.sweepStale();
     const t = this.#now();
     const takings = (since: number) => {
-      const r = this.#store.takings(since).find((x) => x.game === "mines") ?? { game: "mines", bets: 0, wagered: 0, paid: 0 };
-      return { ...r, edge: r.wagered ? 1 - r.paid / r.wagered : 0 };
+      const r = this.#store.takings(since).find((x) => x.game === "mines") ?? { game: "mines", bets: 0, wagered: 0, paid: 0, bonus: 0 };
+      return { ...r, edge: r.wagered ? 1 - (r.paid + r.bonus) / r.wagered : 0 };
     };
     const open = this.#rounds("WHERE status = 'open' ORDER BY started_at");
     const s = this.settings();
     return {
       settings: s,
       defaults: Object.fromEntries(Object.entries(MINES_SETTINGS).map(([k, v]) => [k, v.default])),
-      takings: { day: takings(t - DAY_MS), week: takings(t - 7 * DAY_MS), all: takings(0) },
+      takings: { day: takings(t - DAY_MS), week: takings(t - 7 * DAY_MS), season: takings(this.#store.activeSeason()?.startsAt ?? t), all: takings(0) },
       outcomes: this.#store.db
         .prepare("SELECT status, count(*) AS rounds FROM mines_rounds WHERE status != 'open' GROUP BY status")
         .all() as { status: string; rounds: number }[],
@@ -336,6 +349,7 @@ export class MinesGame {
     const reject = this.#rejecter(userId, action, requestId, ctx, input);
     const s = this.settings();
     if (s.enabled !== 1) reject(403, "Mines is closed right now. Try again later.", "disabled");
+    if (!this.#store.activeSeason()) reject(409, "This season is over. The next one starts soon!", "season");
     if (!Number.isSafeInteger(input.amount) || input.amount < 1) reject(400, "Bet a whole number of chips, 1 or more.", "amount");
     if (s.minBet > 0 && input.amount < s.minBet) reject(400, `The smallest bet is ${s.minBet.toLocaleString("en")} chips.`, "min-bet");
     if (s.maxBet > 0 && input.amount > s.maxBet) reject(400, `The biggest bet is ${s.maxBet.toLocaleString("en")} chips.`, "max-bet");
@@ -427,7 +441,18 @@ export class MinesGame {
       ({ bp, payout, capped } = this.#pay(round, safe));
     }
     const before = this.#store.balance(round.userId);
-    const after = payout > 0 ? this.#store.move(round.userId, payout, "payout", `mines:${round.id}${status === "void" ? ":void" : ""}`, t) : before;
+    let after = payout > 0 ? this.#store.move(round.userId, payout, "payout", `mines:${round.id}${status === "void" ? ":void" : ""}`, t) : before;
+    // VIP and full-card bonuses on a win, as in Plinkko: a share of the profit, paid as its own
+    // ledger line (so the round itself still verifies), and within the max payout.
+    const cs = this.#casino.settings();
+    const p = this.#store.player(round.userId);
+    const vip = vipLevel(p?.xp ?? 0, vipLevels(cs));
+    const fullCardBp = p?.bonusUntil != null && p.bonusUntil > t ? cs.fullCardBonusBp : 0;
+    let bonus = bonusOn(payout - round.amount, vip.bonusBp + fullCardBp);
+    const maxPayout = this.setting("maxPayout");
+    if (maxPayout > 0) bonus = Math.min(bonus, Math.max(0, maxPayout - payout));
+    const bonusDetail = bonus > 0 ? { amount: bonus, vip: vip.level, vipBp: vip.bonusBp, fullCardBp } : null;
+    if (bonus > 0) after = this.#store.move(round.userId, bonus, "bonus", `mines:${round.id}`, t);
     const bet = this.#store.addBet({
       userId: round.userId,
       game: "mines",
@@ -437,10 +462,12 @@ export class MinesGame {
       detail: {
         roundId: round.id, mines: round.mines, revealed: round.revealed, mineTiles: mines, outcome: status,
         ...(bustTile !== undefined ? { bustTile } : {}), ...(capped ? { capped: true } : {}), ...(round.auto ? { auto: true } : {}),
+        ...(bonusDetail ? { bonus: bonusDetail } : {}),
       },
       seedId: round.seedId,
       nonce: round.nonce,
       houseEdgeBp: round.houseEdgeBp,
+      bonus,
       balanceAfter: after,
       at: t,
     });
@@ -453,19 +480,20 @@ export class MinesGame {
       round.userId,
       {
         ...this.#fields(round, seed), requestId, betId: bet.id, outcome: status, tiles: safe, revealed: round.revealed, mineTiles: mines,
-        ...(bustTile !== undefined ? { tile: bustTile } : {}), multiplierBp: bp, payout, net: payout - round.amount, capped,
-        balanceBefore: before, balanceAfter: after, durationMs: t - round.startedAt, ip: ctx.ip, ...extra,
+        ...(bustTile !== undefined ? { tile: bustTile } : {}), multiplierBp: bp, payout, bonus, bonusVip: bonusDetail?.vip ?? null, bonusVipBp: bonusDetail?.vipBp ?? 0,
+        bonusFullCardBp: bonusDetail?.fullCardBp ?? 0, net: payout + bonus - round.amount, capped, balanceBefore: before, balanceAfter: after, durationMs: t - round.startedAt, ip: ctx.ip, ...extra,
       },
     ]);
+    if (bonusDetail) pending.push(["bet.bonus", round.userId, { game: "mines", requestId, roundId: round.id, betId: bet.id, profit: payout - round.amount, ...bonusDetail }]);
     const ended = { ...round, status, betId: bet.id, endedAt: t, updatedAt: t };
-    const result: RoundResult = { outcome: status, mineTiles: mines, bustTile: bustTile ?? null, multiplierBp: bp, payout, net: payout - round.amount, capped, betId: bet.id };
+    const result: RoundResult = { outcome: status, mineTiles: mines, bustTile: bustTile ?? null, multiplierBp: bp, payout, bonus, net: payout + bonus - round.amount, capped, betId: bet.id };
     return { ...this.#view(ended), result, balance: after };
   }
 
   /** Settles an open round by the stale rule, in its own transaction. */
-  #close(roundId: number, status: "stale" | "admin", extra: Record<string, unknown>) {
+  #close(roundId: number, status: "stale" | "admin", extra: Record<string, unknown>, at?: number) {
     const pending: Pending[] = [];
-    const t = this.#now();
+    const t = at ?? this.#now();
     const out = this.#store.tx(() => {
       const r = this.round(roundId);
       if (!r || r.status !== "open") return null;

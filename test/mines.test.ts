@@ -362,3 +362,68 @@ test("every round can be verified from the revealed seed", () => {
   // The nonces are one per round, in order.
   assert.deepEqual(bets.map((b) => b.nonce).reverse(), [...Array(30).keys()]);
 });
+
+test("VIP and full-card bonuses are paid on Mines wins too, as their own ledger line", () => {
+  const { mines, casino, store, now } = setup();
+  casino.grant(ADMIN, "p", 10_000, "test");
+  casino.setSetting(ADMIN, "vipBronzeBonusBp", 1000); // +10 % of the profit for everyone
+  const r = mines.start("p", { amount: 1000, mines: 3 });
+  const safe = [...Array(TILES).keys()].filter((x) => !layout(store, "p", r.nonce, 3).includes(x));
+  now.t += 10;
+  mines.reveal("p", { tile: safe[0]! });
+  now.t += 10;
+  mines.reveal("p", { tile: safe[1]! });
+  const out = mines.cashOut("p");
+  const payout = payoutFor(1000, multiplierBp(3, 2, 100));
+  assert.equal(out.result!.payout, payout);
+  assert.equal(out.result!.bonus, Math.floor(((payout - 1000) * 1000) / BP));
+  assert.equal(casino.balance("p"), 9000 + payout + out.result!.bonus);
+  const bet = store.bets("p", 1)[0]!;
+  assert.equal(bet.bonus, out.result!.bonus);
+  assert.equal(store.books().byKind.bonus, out.result!.bonus);
+  assert.ok(store.events(0, 100).some((e) => e.type === "bet.bonus" && e.data.game === "mines"));
+  assert.deepEqual(store.books().mismatched, []);
+});
+
+test("ending a season settles open Mines rounds first, and no rounds start until the next", () => {
+  const { mines, casino, store, now } = setup();
+  casino.grant(ADMIN, "p", 1000, "test");
+  casino.grant(ADMIN, "q", 1000, "test");
+  const rp = mines.start("p", { amount: 100, mines: 3 });
+  mines.start("q", { amount: 100, mines: 3 });
+  const safe = [...Array(TILES).keys()].find((x) => !layout(store, "p", rp.nonce, 3).includes(x))!;
+  now.t += 10;
+  mines.reveal("p", { tile: safe });
+  casino.endSeason(ADMIN);
+  assert.equal(mines.openRound("p"), undefined);
+  assert.equal(mines.openRound("q"), undefined);
+  assert.equal(casino.balance("q"), 1000, "q's untouched bet came back");
+  assert.equal(casino.balance("p"), 900 + payoutFor(100, multiplierBp(3, 1, 100)));
+  assert.ok(store.events(0, 200).some((e) => e.type === "mines.autocashout" && e.data.reason === "season-end"));
+  now.t += 10;
+  assert.throws(() => mines.start("p", { amount: 10, mines: 3 }), (e: CasinoError) => e.status === 409);
+  assert.deepEqual(store.books().mismatched, []);
+});
+
+test("a season reaching its end time pauses Mines and settles the open round, and history shows this season only", () => {
+  const { mines, casino, store, now } = setup();
+  casino.grant(ADMIN, "p", 1000, "test");
+  mines.auto("p", { amount: 10, mines: 1, tiles: [0] });
+  now.t += 1000;
+  mines.start("p", { amount: 100, mines: 3 });
+  now.t = casino.season()!.endsAt + 1;
+  assert.throws(() => mines.reveal("p", { tile: 0 }), (e: CasinoError) => e.status === 409, "the round was settled when the season ended");
+  assert.equal(mines.openRound("p"), undefined);
+  assert.ok(store.events(0, 200).some((e) => e.type === "mines.void" && e.data.reason === "season-end"));
+  assert.throws(() => mines.start("p", { amount: 10, mines: 3 }), (e: CasinoError) => e.status === 409);
+  assert.equal(mines.state("p").round, null);
+  // The next season: the reset, and the bet history starts again.
+  casino.createSeason(ADMIN, { name: "Season 2", endsAt: now.t + 30 * 24 * 3600_000 });
+  now.t += 1000;
+  casino.grant(ADMIN, "p", 1000, "test"); // the reset zeroes accounts that never opened the casino
+  assert.deepEqual(casino.bets("p", 50), []);
+  mines.auto("p", { amount: 10, mines: 1, tiles: [0] });
+  assert.equal(casino.bets("p", 50).length, 1);
+  assert.equal(mines.admin().takings.season.bets, 1);
+  assert.deepEqual(store.books().mismatched, []);
+});

@@ -187,6 +187,15 @@ can settle an open round the same way from the Control Panel.
 for the player at the cap (more tiles could only add risk). A round keeps the house edge it started
 with; the caps are read when it pays.
 
+**Bonuses and seasons.** A winning round gets the same VIP and full-card bonuses as Plinkko: a
+share of the profit, paid as its own `bonus` ledger line (so the round still verifies) and kept
+within the max payout. Mines follows the season clock like Plinkko: every Mines request first lets a
+season past its end time end, and no rounds start while play is paused between seasons. A season
+ending (on time or stopped by an admin) first settles every open round by the stale rule, dated at the
+season's end (`reason: "season-end"`), so the final standings count those chips. Bet History and the
+lobby's "today" stats show the current season only, Mines rounds included; the Control Panel's Mines
+takings add a "This season" row.
+
 ### Mines settings (Control Panel, Casino tab, Mines)
 
 | Setting | Default | Notes |
@@ -203,19 +212,19 @@ with; the caps are read when it pays.
 | Most rounds in one auto-bet run | 1,000 | |
 | Clicks per player per second | 8 | Starts, tiles and cash-outs. |
 
-The section also shows Mines' takings (rounds, wagered, paid, house won and real edge for 24 hours,
-7 days and all time), how rounds ended, and every open round with what it pays now and when it
+The section also shows Mines' takings (rounds, wagered, paid, bonuses, house won and real edge for 24 hours,
+7 days, this season and all time), how rounds ended, and every open round with what it pays now and when it
 would be settled, with a **Close** button. Every change is in the admin history and the event log.
 
 ### Mines events
 
 Same table and log line as the rest (`component: "casino"`). Types: `mines.start`, `mines.reveal`,
 `mines.cashout`, `mines.bust`, `mines.autocashout` (`outcome` is `cleared`, `capped`, `stale` or
-`admin`; `reason` says why for the last two), `mines.void` (settled as stale or by an admin before any tile: bet returned),
+`admin`; `reason` is `stale`, `admin` or `season-end` for the last two), `bet.bonus`, `mines.void` (settled as stale or by an admin before any tile: bet returned),
 `bet.rejected` (`game: "mines"`, `action` = start / reveal / cashout / auto / seed-rotate, `reason`),
 `bet.error`, and `settings.mines.<key>` (before and after). Round events carry `game`, `roundId`,
 `requestId`, `ip`, `amount`, `mines`, `tiles` (safe tiles turned), `revealed`, `tile`,
-`multiplierBp`, `payout`, `balanceBefore`, `balanceAfter`, `seedId`, `serverHash`, `clientSeed`,
+`multiplierBp`, `payout`, `bonus`, `balanceBefore`, `balanceAfter`, `seedId`, `serverHash`, `clientSeed`,
 `nonce`, `houseEdgeBp` and `auto`; the ending ones add `betId`, `outcome`, `mineTiles`, `net`,
 `capped` and `durationMs`.
 

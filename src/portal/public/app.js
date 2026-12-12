@@ -279,6 +279,7 @@ const APPS = {
   mines: {
     title: "Mines — Polfwack Casino",
     icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    casino: true,
     size: [720, 760],
     pad: false,
     create: () => createMines({ os, onSignedOut: () => signedOut() }),
