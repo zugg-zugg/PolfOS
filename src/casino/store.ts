@@ -74,6 +74,47 @@ CREATE INDEX players_seen ON players (seen_at);
 CREATE INDEX bets_at ON bets (at);
 CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
 `,
+  // 3: the daily punch card (rolling 24 hours, like the Discord bot), win bonuses, and seasons
+  `
+ALTER TABLE players ADD COLUMN punch_at INTEGER;
+ALTER TABLE players ADD COLUMN bonus_until INTEGER;
+ALTER TABLE players ADD COLUMN season_id INTEGER;
+UPDATE players SET streak = 0;
+ALTER TABLE bets ADD COLUMN bonus INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE seasons (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('scheduled', 'active', 'ended')),
+  starts_at INTEGER NOT NULL,
+  ends_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  end_reason TEXT,
+  starting_credits INTEGER NOT NULL,
+  created_by TEXT,
+  started_by TEXT,
+  ended_by TEXT,
+  winner_id TEXT,
+  winner_name TEXT,
+  winner_balance INTEGER
+);
+CREATE UNIQUE INDEX seasons_one_each ON seasons (state) WHERE state != 'ended';
+CREATE TABLE season_notices (
+  season_id INTEGER NOT NULL,
+  user_id TEXT NOT NULL,
+  hours INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (season_id, user_id, hours)
+);
+CREATE TABLE standings (
+  season_id INTEGER NOT NULL REFERENCES seasons (id),
+  rank INTEGER NOT NULL,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  balance INTEGER NOT NULL,
+  xp INTEGER NOT NULL,
+  PRIMARY KEY (season_id, rank)
+);
+`,
 ];
 
 export interface Player {
@@ -83,11 +124,45 @@ export interface Player {
   nitro: boolean;
   booster: boolean;
   xp: number;
+  /** The punch card's last punched day, 1-7 (0 = never punched). */
   streak: number;
-  /** UTC day of the last check-in, as 2026-12-12. */
-  checkinDay: string | null;
+  /** When they last punched the daily card. */
+  punchAt: number | null;
+  /** Their full-card win bonus runs until this time. */
+  bonusUntil: number | null;
+  /** The season their balance belongs to. */
+  seasonId: number | null;
   joinedAt: number;
   seenAt: number;
+}
+
+export interface Season {
+  id: number;
+  name: string;
+  /** Scheduled (waiting for its start), active, or ended. At most one of each of the first two. */
+  state: "scheduled" | "active" | "ended";
+  /** The planned start; once active, when it really started. */
+  startsAt: number;
+  /** When it ends by itself. */
+  endsAt: number;
+  endedAt: number | null;
+  /** "time" (it reached its end) or "admin" (stopped early). */
+  endReason: string | null;
+  startingCredits: number;
+  createdBy: string | null;
+  startedBy: string | null;
+  endedBy: string | null;
+  winnerId: string | null;
+  winnerName: string | null;
+  winnerBalance: number | null;
+}
+
+export interface Standing {
+  rank: number;
+  userId: string;
+  name: string;
+  balance: number;
+  xp: number;
 }
 
 export interface Seed {
@@ -112,6 +187,8 @@ export interface Bet {
   seedId: number;
   nonce: number;
   houseEdgeBp: number;
+  /** Paid on top of the payout (VIP and full-card bonuses), outside the provably fair result. */
+  bonus: number;
   balanceAfter: number;
   at: number;
 }
@@ -124,7 +201,7 @@ export interface CasinoEvent {
   data: Record<string, unknown>;
 }
 
-export type LedgerKind = "grant" | "bet" | "payout" | "adjust";
+export type LedgerKind = "grant" | "bet" | "payout" | "bonus" | "daily" | "season" | "adjust";
 
 export class CasinoStore {
   readonly #db: Database.Database;
@@ -238,29 +315,31 @@ export class CasinoStore {
   addBet(b: Omit<Bet, "id">): Bet {
     const id = Number(
       this.#run(
-        `INSERT INTO bets (user_id, game, amount, payout, multiplier_bp, detail, seed_id, nonce, house_edge_bp, balance_after, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        b.userId, b.game, b.amount, b.payout, b.multiplierBp, JSON.stringify(b.detail), b.seedId, b.nonce, b.houseEdgeBp, b.balanceAfter, b.at,
+        `INSERT INTO bets (user_id, game, amount, payout, multiplier_bp, detail, seed_id, nonce, house_edge_bp, bonus, balance_after, at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        b.userId, b.game, b.amount, b.payout, b.multiplierBp, JSON.stringify(b.detail), b.seedId, b.nonce, b.houseEdgeBp, b.bonus, b.balanceAfter, b.at,
       ).lastInsertRowid,
     );
     return { ...b, id };
   }
 
-  bets(userId: string, limit: number, before = Number.MAX_SAFE_INTEGER): Bet[] {
+  /** A player's bets, newest first, made since a time (the season's start). */
+  bets(userId: string, limit: number, before = Number.MAX_SAFE_INTEGER, since = 0): Bet[] {
     return this.#all<Omit<Bet, "detail"> & { detail: string }>(
       `SELECT id, user_id AS userId, game, amount, payout, multiplier_bp AS multiplierBp, detail, seed_id AS seedId, nonce,
-              house_edge_bp AS houseEdgeBp, balance_after AS balanceAfter, at
-       FROM bets WHERE user_id = ? AND id < ? ORDER BY id DESC LIMIT ?`,
+              house_edge_bp AS houseEdgeBp, bonus, balance_after AS balanceAfter, at
+       FROM bets WHERE user_id = ? AND id < ? AND at >= ? ORDER BY id DESC LIMIT ?`,
       userId,
       before,
+      since,
       limit,
     ).map((b) => ({ ...b, detail: JSON.parse(b.detail) }));
   }
 
-  /** Wagered, paid and bet count, per game, since a time: the edge actually achieved. */
-  takings(since: number): { game: string; bets: number; wagered: number; paid: number }[] {
+  /** Wagered, paid, bonuses and bet count, per game, since a time: the edge actually achieved. */
+  takings(since: number): { game: string; bets: number; wagered: number; paid: number; bonus: number }[] {
     return this.#all(
-      "SELECT game, count(*) AS bets, sum(amount) AS wagered, sum(payout) AS paid FROM bets WHERE at >= ? GROUP BY game",
+      "SELECT game, count(*) AS bets, sum(amount) AS wagered, sum(payout) AS paid, sum(bonus) AS bonus FROM bets WHERE at >= ? GROUP BY game",
       since,
     );
   }
@@ -272,19 +351,23 @@ export class CasinoStore {
   }
 
   /** Adds or refreshes a player. Returns true if they are new. */
-  upsertPlayer(p: Pick<Player, "userId" | "name" | "avatar" | "nitro" | "booster">, now: number): boolean {
+  upsertPlayer(p: Pick<Player, "userId" | "name" | "avatar" | "nitro" | "booster">, now: number, seasonId: number | null): boolean {
     const isNew = this.player(p.userId) === undefined;
     this.#run(
-      `INSERT INTO players (user_id, name, avatar, nitro, booster, joined_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO players (user_id, name, avatar, nitro, booster, joined_at, seen_at, season_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (user_id) DO UPDATE SET name = excluded.name, avatar = excluded.avatar, nitro = excluded.nitro,
          booster = excluded.booster, seen_at = excluded.seen_at`,
-      p.userId, p.name, p.avatar, p.nitro ? 1 : 0, p.booster ? 1 : 0, now, now,
+      p.userId, p.name, p.avatar, p.nitro ? 1 : 0, p.booster ? 1 : 0, now, now, seasonId,
     );
     return isNew;
   }
 
-  checkIn(userId: string, day: string, streak: number, xp: number): void {
-    this.#run("UPDATE players SET checkin_day = ?, streak = ?, xp = xp + ? WHERE user_id = ?", day, streak, xp, userId);
+  /** Records a punch of the daily card: the card's day, the XP earned, and the full-card bonus if it was day 7. */
+  punch(userId: string, at: number, day: number, xp: number, bonusUntil: number | null): void {
+    this.#run(
+      "UPDATE players SET punch_at = ?, streak = ?, xp = xp + ?, bonus_until = coalesce(?, bonus_until) WHERE user_id = ?",
+      at, day, xp, bonusUntil, userId,
+    );
   }
 
   /** Players seen since a time, newest first. */
@@ -299,8 +382,8 @@ export class CasinoStore {
 
   #players(rest: string, ...args: unknown[]): Player[] {
     return this.#all<Omit<Player, "nitro" | "booster"> & { nitro: number; booster: number }>(
-      `SELECT user_id AS userId, name, avatar, nitro, booster, xp, streak, checkin_day AS checkinDay, joined_at AS joinedAt,
-              seen_at AS seenAt FROM players ${rest}`,
+      `SELECT user_id AS userId, name, avatar, nitro, booster, xp, streak, punch_at AS punchAt, bonus_until AS bonusUntil,
+              season_id AS seasonId, joined_at AS joinedAt, seen_at AS seenAt FROM players ${rest}`,
       ...args,
     ).map((p) => ({ ...p, nitro: p.nitro === 1, booster: p.booster === 1 }));
   }
@@ -324,6 +407,116 @@ export class CasinoStore {
       userId,
       since,
     )[0]!;
+  }
+
+  /** The richest players right now, for the season leaderboard. */
+  richest(limit: number): { userId: string; name: string; balance: number }[] {
+    return this.#all(
+      `SELECT p.user_id AS userId, p.name, coalesce(w.balance, 0) AS balance FROM players p
+       LEFT JOIN wallets w ON w.user_id = p.user_id ORDER BY balance DESC, p.xp DESC, p.name COLLATE NOCASE LIMIT ?`,
+      limit,
+    );
+  }
+
+  // ---- seasons ----
+
+  activeSeason(): Season | undefined {
+    return this.#seasons("WHERE state = 'active'")[0];
+  }
+
+  scheduledSeason(): Season | undefined {
+    return this.#seasons("WHERE state = 'scheduled'")[0];
+  }
+
+  season(id: number): Season | undefined {
+    return this.#seasons("WHERE id = ?", id)[0];
+  }
+
+  /** Every season, newest first. */
+  seasons(): Season[] {
+    return this.#seasons("ORDER BY id DESC");
+  }
+
+  addSeason(s: { name: string; state: "scheduled" | "active"; startsAt: number; endsAt: number; startingCredits: number; createdBy: string | null }): Season {
+    const id = Number(
+      this.#run(
+        "INSERT INTO seasons (name, state, starts_at, ends_at, starting_credits, created_by, started_by) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        s.name, s.state, s.startsAt, s.endsAt, s.startingCredits, s.createdBy, s.state === "active" ? s.createdBy : null,
+      ).lastInsertRowid,
+    );
+    return this.season(id)!;
+  }
+
+  /** A scheduled season starts. */
+  beginSeason(id: number, at: number, by: string | null): void {
+    this.#run("UPDATE seasons SET state = 'active', starts_at = ?, started_by = ? WHERE id = ? AND state = 'scheduled'", at, by, id);
+  }
+
+  editSeason(id: number, s: { name: string; startsAt: number; endsAt: number; startingCredits: number }): void {
+    this.#run("UPDATE seasons SET name = ?, starts_at = ?, ends_at = ?, starting_credits = ? WHERE id = ?", s.name, s.startsAt, s.endsAt, s.startingCredits, id);
+  }
+
+  deleteScheduledSeason(id: number): void {
+    this.#run("DELETE FROM seasons WHERE id = ? AND state = 'scheduled'", id);
+  }
+
+  /** Ends a season with its final standings: richest first, then most XP, then by name. Call inside tx(). */
+  endSeason(id: number, at: number, by: string | null, reason: "time" | "admin"): Standing[] {
+    const rows = this.#all<Omit<Standing, "rank">>(
+      `SELECT p.user_id AS userId, p.name, coalesce(w.balance, 0) AS balance, p.xp FROM players p
+       LEFT JOIN wallets w ON w.user_id = p.user_id ORDER BY balance DESC, p.xp DESC, p.name COLLATE NOCASE, p.user_id`,
+    );
+    const standings = rows.map((r, i) => ({ rank: i + 1, ...r }));
+    for (const s of standings) {
+      this.#run("INSERT INTO standings VALUES (?, ?, ?, ?, ?, ?)", id, s.rank, s.userId, s.name, s.balance, s.xp);
+    }
+    const winner = standings[0] && standings[0].balance > 0 ? standings[0] : undefined;
+    this.#run(
+      `UPDATE seasons SET state = 'ended', ended_at = ?, ended_by = ?, end_reason = ?, winner_id = ?, winner_name = ?, winner_balance = ?
+       WHERE id = ?`,
+      at, by, reason, winner?.userId ?? null, winner?.name ?? null, winner?.balance ?? null, id,
+    );
+    return standings;
+  }
+
+  standings(seasonId: number, limit: number): Standing[] {
+    return this.#all(
+      "SELECT rank, user_id AS userId, name, balance, xp FROM standings WHERE season_id = ? AND rank <= ? ORDER BY rank",
+      seasonId,
+      limit,
+    );
+  }
+
+  /** The new season's reset for everything but XP: punch cards and full-card bonuses. Call inside tx(). */
+  resetPlayers(seasonId: number): void {
+    this.#run("UPDATE players SET streak = 0, punch_at = NULL, bonus_until = NULL, season_id = ?", seasonId);
+  }
+
+  /** The season-end reminders (in hours before the end) a player has already been shown. */
+  noticesSent(seasonId: number, userId: string): number[] {
+    return this.#all<{ hours: number }>("SELECT hours FROM season_notices WHERE season_id = ? AND user_id = ?", seasonId, userId).map((r) => r.hours);
+  }
+
+  addNotice(seasonId: number, userId: string, hours: number, at: number): void {
+    this.#run("INSERT OR IGNORE INTO season_notices VALUES (?, ?, ?, ?)", seasonId, userId, hours, at);
+  }
+
+  /** Everyone with a wallet or a player record, for a new season's reset. */
+  accounts(): { userId: string; isPlayer: boolean; balance: number }[] {
+    return this.#all<{ userId: string; isPlayer: number; balance: number }>(
+      `SELECT a.id AS userId, max(a.isPlayer) AS isPlayer, coalesce(w.balance, 0) AS balance FROM (
+         SELECT user_id AS id, 1 AS isPlayer FROM players UNION ALL SELECT user_id AS id, 0 AS isPlayer FROM wallets
+       ) a LEFT JOIN wallets w ON w.user_id = a.id GROUP BY a.id`,
+    ).map((a) => ({ ...a, isPlayer: a.isPlayer === 1 }));
+  }
+
+  #seasons(rest: string, ...args: unknown[]): Season[] {
+    return this.#all(
+      `SELECT id, name, state, starts_at AS startsAt, ends_at AS endsAt, ended_at AS endedAt, end_reason AS endReason,
+              starting_credits AS startingCredits, created_by AS createdBy, started_by AS startedBy, ended_by AS endedBy, winner_id AS winnerId, winner_name AS winnerName, winner_balance AS winnerBalance
+       FROM seasons ${rest}`,
+      ...args,
+    );
   }
 
   bump(counter: string): number {

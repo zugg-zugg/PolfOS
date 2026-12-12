@@ -65,6 +65,17 @@ const discord = new Discord({
   redirectUri: `${c.publicUrl}/auth/callback`,
   guildId: c.guildId,
 });
+// Its own database: kept apart from the streamer's, and from the Discord economy until January.
+const casino = new Casino({ store: new CasinoStore(env("CASINO_DATABASE_FILE", "/data/casino.db")), log });
+// Seasons start and end on time even when no one is in the casino.
+setInterval(() => {
+  try {
+    casino.tick();
+  } catch (error) {
+    log.error({ err: error }, "casino: season tick failed");
+  }
+}, 30_000);
+
 const server = createPortalServer({
   store,
   discord,
@@ -77,8 +88,7 @@ const server = createPortalServer({
   security: c.security,
   tls: c.tls,
   logDir: c.logDir || undefined,
-  // Its own database: kept apart from the streamer's, and from the Discord economy until January.
-  casino: new Casino({ store: new CasinoStore(env("CASINO_DATABASE_FILE", "/data/casino.db")), log }),
+  casino,
   // Read-only, and only listed: the Control Panel searches it to build playlists.
   library: existsSync(mediaDir()) ? new Library(mediaDir(), () => store.libraryRoots()) : undefined,
 });

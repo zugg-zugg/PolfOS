@@ -122,3 +122,78 @@
 .mixer > div { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .pc .wheel-art { width: 60px; height: 60px; border-radius: 50%; display: grid; place-items: center;
   background: radial-gradient(#b8860b 0 26%, transparent 27%), repeating-conic-gradient(#c00 0 10deg, #111 10deg 20deg); }
+
+/* ---- the daily punch card ---- */
+.pc .punch { display: grid; grid-template-columns: minmax(0, 1fr) 210px; gap: 8px 12px; padding: 10px; align-items: center; }
+.pc .punch .card { grid-column: 1 / -1; }
+.pc .punch .card { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; padding: 6px; background: #fff8dc; border: 2px dashed #b8860b; border-radius: 4px; }
+.pc .punch .sq { position: relative; min-height: 46px; display: flex; flex-direction: column; justify-content: center; text-align: center; padding: 4px 2px;
+  background: #fffdf0; border: 1px solid #c9b77a; }
+.pc .punch .sq small { font: bold 9px Verdana; color: #8a6a00; }
+.pc .punch .sq b { font: bold 12px Tahoma; color: var(--felt); }
+.pc .punch .sq.next { box-shadow: 0 0 0 2px var(--go); background: #f0ffe8; }
+.pc .punch .sq.done small, .pc .punch .sq.done b { opacity: .35; }
+/* A punched hole: the panel behind shows through. */
+.pc .punch .sq i { position: absolute; top: 4px; right: 4px; width: 14px; height: 14px; border-radius: 50%; background: var(--beige); box-shadow: inset 2px 2px 4px #0009; }
+.pc .punch .pside { display: flex; flex-direction: column; gap: 6px; align-items: center; text-align: center; font-size: 12px; }
+.pc .punch .small { font-size: 11px; color: #444; }
+.pc .punch .fullcard { color: var(--red); font-weight: bold; }
+.pc .punch .pnote { grid-column: 1; grid-row: 2; font-size: 11px; color: #444; }
+.pc .punch .pside { grid-column: 2; grid-row: 2; }
+.pc .cd { font-family: "Courier New", monospace; }
+.pc .status .bonus.on { color: #0a6a0a; font-weight: bold; }
+@media (max-width: 760px) { .pc .punch { grid-template-columns: 1fr; } .pc .punch .pnote, .pc .punch .pside { grid-column: auto; grid-row: auto; } .pc .punch .card { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+/* ---- casino windows follow the casino theme, not the desktop's ---- */
+.window.casino-win { --title-1: #0a5ce6; --title-2: #3b8cf5; --title-3: #0846c4; --title-edge: #0831a6; --title-inactive-1: #7a9ee6; --title-inactive-2: #9db8ee;
+  --frame: #0841c4; --frame-inactive: #8aa8e2; }
+.window.casino-win .tb-btn:not(.close) { background: linear-gradient(180deg, #5f97f7, #2463de); }
+body[data-casino-theme="christmas"] .window.casino-win { --title-1: #b3201b; --title-2: #e0453f; --title-3: #8a1410; --title-edge: #6d0f0c;
+  --title-inactive-1: #d88a87; --title-inactive-2: #e9aeac; --frame: #0f7a32; --frame-inactive: #95c4a4; }
+body[data-casino-theme="christmas"] .window.casino-win .tb-btn:not(.close) { background: linear-gradient(180deg, #4fbf6f, #138a3b); }
+
+/* ---- the Christmas theme (all drawn in CSS) ---- */
+body[data-casino-theme="christmas"] .pc { --felt: #0f6a2b; --felt-light: #1f9a45; --win: #b3201b; --link: #0f6a2b; }
+body[data-casino-theme="christmas"] .pc.lobby {
+  background:
+    radial-gradient(circle at 20% 30%, #fff 0 1.5px, transparent 2.5px) 0 0 / 60px 60px,
+    radial-gradient(circle at 70% 65%, #fffc 0 1px, transparent 2px) 0 0 / 44px 44px,
+    linear-gradient(#0b2a4a, #1d4f7a 55%, #dfeaf6); }
+body[data-casino-theme="christmas"] .pc .hdr { position: relative; background: linear-gradient(90deg, #8a1410, #c62a24 60%, #8a1410); }
+/* A sprig of holly in the corner. */
+body[data-casino-theme="christmas"] .pc .hdr::before { content: ""; position: absolute; top: -8px; right: 8px; width: 64px; height: 40px;
+  background:
+    radial-gradient(circle at 30px 20px, #e3122b 0 5px, transparent 6px),
+    radial-gradient(circle at 39px 25px, #e3122b 0 5px, transparent 6px),
+    radial-gradient(circle at 26px 28px, #c40f24 0 5px, transparent 6px),
+    radial-gradient(ellipse 19px 8px at 14px 16px, #1b7a2e 96%, transparent),
+    radial-gradient(ellipse 19px 8px at 50px 15px, #146024 96%, transparent); }
+/* A Santa hat on the chip. */
+body[data-casino-theme="christmas"] .pc .pchip { position: relative; }
+body[data-casino-theme="christmas"] .pc .pchip::before { content: ""; position: absolute; top: -30px; left: 22px; width: 52px; height: 40px;
+  background: linear-gradient(transparent 76%, #fff 76%); background-color: #d11; clip-path: polygon(0 100%, 100% 100%, 78% 0); transform: rotate(16deg); }
+body[data-casino-theme="christmas"] .pc .pchip::after { content: ""; position: absolute; top: -34px; left: 66px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 0 2px #0006; }
+body[data-casino-theme="christmas"] .pc .nav { background: linear-gradient(#1f9e47, #0b5524); border-color: #08481c; }
+body[data-casino-theme="christmas"] .pc .nav button { border-right-color: #08481c; }
+body[data-casino-theme="christmas"] .pc .nav button.on { background: #0a4a1d; }
+body[data-casino-theme="christmas"] .pc .ticker { border: 4px solid; border-image: repeating-linear-gradient(45deg, #d11 0 8px, #fff 8px 16px) 4; }
+body[data-casino-theme="christmas"] .pc .mini > h4 { text-shadow: 1px 1px #5a0b08; background: linear-gradient(#e0453f, #c42a25 12%, #b3201b 50%, #c42a25 88%, #8a1410); }
+body[data-casino-theme="christmas"] .pc .tp { background: linear-gradient(#2fa652, #0f7a32); }
+body[data-casino-theme="christmas"] .pc .tps h5 { background: linear-gradient(90deg, #fff, #cfe8d6); }
+body[data-casino-theme="christmas"] .pc .feature { background: linear-gradient(135deg, #0a3d1b, #146a31); }
+body[data-casino-theme="christmas"] .pc .uc { background: repeating-linear-gradient(45deg, #c00 0 12px, #fff 12px 24px); }
+body[data-casino-theme="christmas"] .pc .foot::after { content: " ❄ Happy holidays from all of us at Polfwack Casino! ❄"; }
+body[data-casino-theme="christmas"] .pc .punch .card { background: #fff4f4; border-color: #b3201b; }
+body[data-casino-theme="christmas"] .pc .board {
+  background:
+    radial-gradient(circle at 30% 20%, #fff8 0 1px, transparent 2px) 0 0 / 38px 38px,
+    radial-gradient(ellipse at 50% 35%, #145a32, #072b17 70%); }
+
+/* ---- seasons ---- */
+.pc .sbanner { margin-top: 10px; padding: 8px 12px; text-align: center; color: #fff; font: bold 14px Tahoma; background: var(--red); border: 2px solid var(--gold);
+  animation: pc-flash 1s steps(2) infinite; }
+@keyframes pc-flash { 50% { background: #8a0000; } }
+@media (prefers-reduced-motion: reduce) { .pc .sbanner { animation: none; } }
+.pc .sclock .row2 { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 10px; font: bold 13px Tahoma; flex-wrap: wrap; }
+.pc .sclock .row2 .led { font-size: 22px; }
+.pc .sclock .small { font-weight: normal; font-size: 11px; color: #444; }

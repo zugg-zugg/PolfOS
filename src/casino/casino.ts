@@ -1,51 +1,95 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type { Log } from "../core/log.ts";
 import { hashSeed, newClientSeed, newServerSeed } from "./fair.ts";
-import { drop, MAX_ROWS, MIN_ROWS, payoutTable, RISKS, type Risk } from "./plinkko.ts";
-import { type Bet, type CasinoStore, InsufficientFunds, type Player } from "./store.ts";
+import { BP, drop, MAX_ROWS, MIN_ROWS, payoutTable, RISKS, type Risk } from "./plinkko.ts";
+import { type Bet, type CasinoStore, InsufficientFunds, type Player, type Season } from "./store.ts";
 
 export const DEFAULT_HOUSE_EDGE_BP = 100; // 1 %
 export const MAX_HOUSE_EDGE_BP = 1000;
 const CLIENT_SEED_MAX = 64;
 /** Per player, to stop scripts and double-clicks from flooding the books. */
 const BETS_PER_SECOND = 10;
-const DAY_MS = 24 * 3600_000;
+const HOUR_MS = 3600_000;
+const DAY_MS = 24 * HOUR_MS;
 /** Seen in the casino this recently = online. */
 const ONLINE_MS = 5 * 60_000;
 /** One visit per player per this long, so refreshing doesn't count. */
 const VISIT_GAP_MS = 30 * 60_000;
 
+/** The daily punch card, as on the Discord casino bot: one punch per 24 hours, and the card restarts after 25. */
+export const PUNCH_GAP_MS = 24 * HOUR_MS;
+export const PUNCH_RESET_MS = 25 * HOUR_MS;
+export const CARD_DAYS = 7;
+/** Season-end reminders: 7 days, 24 hours and 12 hours before the end. */
+export const DEFAULT_REMINDER_HOURS = [7 * 24, 24, 12];
+
 /** Settings admins change in the Control Panel, with their defaults. */
 export const CASINO_SETTINGS = {
   houseEdgeBp: { default: DEFAULT_HOUSE_EDGE_BP, min: 0, max: MAX_HOUSE_EDGE_BP },
-  /** Largest payout one drop may pay. 0 = no limit (off). */
+  /** Largest payout one drop may pay, bonuses included. 0 = no limit (off). */
   maxPayout: { default: 0, min: 0, max: 1e12 },
-  /** Seasons: credits each player starts the season with. */
+  /** Chips each player starts the season with (and new players get when they join mid-season). */
   startingCredits: { default: 20_000, min: 0, max: 1e12 },
-  /** Daily check-in: credits for everyone, extra for server boosters, and XP. */
-  checkinBonus: { default: 1_000, min: 0, max: 1e9 },
+  /** The daily punch card: chips for each day of the card. */
+  punchDay1: { default: 2_000, min: 0, max: 1e9 },
+  punchDay2: { default: 4_000, min: 0, max: 1e9 },
+  punchDay3: { default: 6_000, min: 0, max: 1e9 },
+  punchDay4: { default: 8_000, min: 0, max: 1e9 },
+  punchDay5: { default: 10_000, min: 0, max: 1e9 },
+  punchDay6: { default: 12_000, min: 0, max: 1e9 },
+  punchDay7: { default: 14_000, min: 0, max: 1e9 },
+  /** The surprise bonus: its chance (in basis points: 2500 = 1 in 4) and its range. */
+  punchSurpriseChanceBp: { default: 2_500, min: 0, max: BP },
+  punchSurpriseMin: { default: 100, min: 0, max: 1e9 },
+  punchSurpriseMax: { default: 3_000, min: 0, max: 1e9 },
+  /** Finishing all 7 days: a bonus on every win (1500 = +15 %), for this many hours. */
+  fullCardBonusBp: { default: 1_500, min: 0, max: BP },
+  fullCardHours: { default: 24, min: 1, max: 24 * 7 },
+  /** Extra chips per punch for Server Boosters, and XP per punch (boosters get double). */
   boosterBonus: { default: 1_000, min: 0, max: 1e9 },
-  checkinXp: { default: 100, min: 0, max: 1e6 },
+  punchXp: { default: 100, min: 0, max: 1e6 },
+  /** VIP levels: the XP each needs (Bronze is everyone), and each level's bonus on winnings (100 = +1 %). */
+  vipSilverXp: { default: 1_000, min: 1, max: 1e9 },
+  vipGoldXp: { default: 3_000, min: 1, max: 1e9 },
+  vipPlatinumXp: { default: 7_500, min: 1, max: 1e9 },
+  vipBronzeBonusBp: { default: 0, min: 0, max: 5_000 },
+  vipSilverBonusBp: { default: 100, min: 0, max: 5_000 },
+  vipGoldBonusBp: { default: 200, min: 0, max: 5_000 },
+  vipPlatinumBonusBp: { default: 300, min: 0, max: 5_000 },
 } as const;
 export type CasinoSetting = keyof typeof CASINO_SETTINGS;
+type Settings = Record<CasinoSetting, number>;
 
-/** VIP levels by XP. XP comes from daily check-ins (boosters earn double). */
-export const VIP_LEVELS = [
-  { name: "Bronze", xp: 0 },
-  { name: "Silver", xp: 1_000 },
-  { name: "Gold", xp: 3_000 },
-  { name: "Platinum", xp: 7_500 },
-] as const;
-
-export function vipLevel(xp: number) {
-  let i = 0;
-  while (i + 1 < VIP_LEVELS.length && xp >= VIP_LEVELS[i + 1]!.xp) i++;
-  const next = VIP_LEVELS[i + 1];
-  return { level: VIP_LEVELS[i]!.name, xp, next: next ? { name: next.name, xp: next.xp } : null };
+export const VIP_NAMES = ["Bronze", "Silver", "Gold", "Platinum"] as const;
+export interface VipLevel {
+  name: string;
+  xp: number;
+  bonusBp: number;
 }
 
-/** The UTC day, as 2026-12-12: check-ins reset at midnight UTC. */
-const utcDay = (t: number) => new Date(t).toISOString().slice(0, 10);
+/** The VIP levels from the settings, lowest first. */
+export function vipLevels(s: Settings): VipLevel[] {
+  return [
+    { name: "Bronze", xp: 0, bonusBp: s.vipBronzeBonusBp },
+    { name: "Silver", xp: s.vipSilverXp, bonusBp: s.vipSilverBonusBp },
+    { name: "Gold", xp: s.vipGoldXp, bonusBp: s.vipGoldBonusBp },
+    { name: "Platinum", xp: s.vipPlatinumXp, bonusBp: s.vipPlatinumBonusBp },
+  ];
+}
+
+export function vipLevel(xp: number, levels: VipLevel[]) {
+  let i = 0;
+  while (i + 1 < levels.length && xp >= levels[i + 1]!.xp) i++;
+  const next = levels[i + 1];
+  return { level: levels[i]!.name, bonusBp: levels[i]!.bonusBp, xp, next: next ? { name: next.name, xp: next.xp, bonusBp: next.bonusBp } : null };
+}
+
+/** Casino looks. Add a theme here and in casino.css (`.pc-theme-<id>`). */
+export const THEMES = { classic: "Classic", christmas: "Christmas" } as const;
+export type Theme = keyof typeof THEMES;
+
+/** Bonus on a win: a share of the profit (payout - bet), never of the stake. */
+export const bonusOn = (profit: number, bp: number) => (profit > 0 && bp > 0 ? Math.floor((profit * bp) / BP) : 0);
 
 export interface CasinoPlayer {
   userId: string;
@@ -68,10 +112,21 @@ export class Casino {
   readonly #recent = new Map<string, number[]>();
   readonly #visits = new Map<string, number>();
 
-  constructor(o: { store: CasinoStore; log: Log; now?: () => number }) {
+  /** Draws a whole number from min up to (not including) max. Server-side and from crypto; replaceable in tests. */
+  readonly #random: (min: number, max: number) => number;
+
+  constructor(o: { store: CasinoStore; log: Log; now?: () => number; random?: (min: number, max: number) => number }) {
     this.#store = o.store;
     this.#log = o.log.child({ component: "casino" });
     this.#now = o.now ?? Date.now;
+    this.#random = o.random ?? randomInt;
+    // The first run has a season to play in: the test season, until an admin creates a real one.
+    if (this.#store.seasons().length === 0) {
+      const t = this.#now();
+      const s = this.#store.addSeason({ name: "Test Season", state: "active", startsAt: t, endsAt: Date.UTC(new Date(t).getUTCFullYear(), 11, 31, 23, 59, 59), startingCredits: this.setting("startingCredits"), createdBy: null });
+      this.#store.tx(() => this.#store.resetPlayers(s.id));
+      this.#event("season.start", null, { seasonId: s.id, name: s.name, endsAt: s.endsAt, startingCredits: s.startingCredits, by: "system" });
+    }
   }
 
   setting(key: CasinoSetting): number {
@@ -79,19 +134,275 @@ export class Casino {
     return typeof v === "number" ? v : CASINO_SETTINGS[key].default;
   }
 
-  settings(): Record<CasinoSetting, number> {
-    return Object.fromEntries(Object.keys(CASINO_SETTINGS).map((k) => [k, this.setting(k as CasinoSetting)])) as Record<CasinoSetting, number>;
+  settings(): Settings {
+    return Object.fromEntries(Object.keys(CASINO_SETTINGS).map((k) => [k, this.setting(k as CasinoSetting)])) as Settings;
   }
 
   /** Changes a setting. `null` goes back to the default. */
   setSetting(adminId: string, key: CasinoSetting, value: number | null): void {
-    const spec = CASINO_SETTINGS[key];
-    if (!spec) throw new CasinoError(400, "Unknown setting.");
-    const next = value ?? spec.default;
-    if (!Number.isSafeInteger(next) || next < spec.min || next > spec.max) throw new CasinoError(400, `${key} must be a whole number from ${spec.min} to ${spec.max}.`);
-    const before = this.setting(key);
-    this.#store.setSetting(key, next);
-    this.#event(`settings.${key}`, adminId, { key, before, after: next });
+    this.setSettings(adminId, { [key]: value } as Partial<Record<CasinoSetting, number | null>>);
+  }
+
+  /**
+   * Changes several settings at once, all or none, so related ones (like the VIP
+   * thresholds) can move together. `null` goes back to the default.
+   */
+  setSettings(adminId: string, changes: Partial<Record<CasinoSetting, number | null>>): Settings {
+    const before = this.settings();
+    const next = { ...before };
+    for (const [key, value] of Object.entries(changes)) {
+      const spec = CASINO_SETTINGS[key as CasinoSetting];
+      if (!spec) throw new CasinoError(400, `Unknown setting: ${key}`);
+      const v = value ?? spec.default;
+      if (!Number.isSafeInteger(v) || v < spec.min || v > spec.max) throw new CasinoError(400, `${key} must be a whole number from ${spec.min} to ${spec.max}.`);
+      next[key as CasinoSetting] = v;
+    }
+    if (!(next.vipSilverXp < next.vipGoldXp && next.vipGoldXp < next.vipPlatinumXp)) {
+      throw new CasinoError(400, "VIP levels need more XP each: Silver < Gold < Platinum.");
+    }
+    if (next.punchSurpriseMin > next.punchSurpriseMax) throw new CasinoError(400, "The surprise bonus's lowest amount can't be above its highest.");
+    for (const key of Object.keys(changes) as CasinoSetting[]) {
+      if (before[key] === next[key]) continue;
+      this.#store.setSetting(key, next[key]);
+      this.#event(`settings.${key}`, adminId, { key, before: before[key], after: next[key] });
+    }
+    return next;
+  }
+
+  vipLevels(): VipLevel[] {
+    return vipLevels(this.settings());
+  }
+
+  // ---- theme ----
+
+  theme(): Theme {
+    const t = this.#store.setting("theme");
+    return typeof t === "string" && t in THEMES ? (t as Theme) : "classic";
+  }
+
+  setTheme(adminId: string, theme: string): void {
+    if (!(theme in THEMES)) throw new CasinoError(400, `Pick a theme: ${Object.keys(THEMES).join(", ")}.`);
+    const before = this.theme();
+    this.#store.setSetting("theme", theme);
+    this.#event("theme.change", adminId, { before, after: theme });
+  }
+
+  // ---- seasons ----
+  //
+  // Admins create a season with a start and an end. It starts at its start time
+  // (or straight away), and starting is the season reset: everyone's chips go to
+  // the season's starting chips, and punch cards and full-card bonuses are
+  // cleared. XP, and so VIP levels, carry over. At its end time it ends by
+  // itself: final standings, the winner, and play pauses until the next starts.
+
+  season(): Season | null {
+    this.tick();
+    return this.#store.activeSeason() ?? null;
+  }
+
+  /** The current and next seasons, past ones with their winners (newest first), and the reminders. */
+  seasons() {
+    this.tick();
+    const all = this.#store.seasons();
+    return {
+      current: all.find((s) => s.state === "active") ?? null,
+      next: all.find((s) => s.state === "scheduled") ?? null,
+      past: all.filter((s) => s.state === "ended"),
+      reminderHours: this.reminderHours(),
+      now: this.#now(),
+    };
+  }
+
+  standings(seasonId: number, limit = 100) {
+    const season = this.#store.season(seasonId);
+    if (!season || season.state !== "ended") throw new CasinoError(404, "No finished season with that number.");
+    return { season, standings: this.#store.standings(seasonId, limit) };
+  }
+
+  /**
+   * Starts and ends seasons on time. Runs before anything that depends on the
+   * season, and on a timer, so a season ends at its end time even when no one is playing.
+   */
+  tick(): void {
+    const t = this.#now();
+    const active = this.#store.activeSeason();
+    if (active && t >= active.endsAt) this.#finish(active, active.endsAt, null, "time");
+    const next = this.#store.scheduledSeason();
+    if (next && !this.#store.activeSeason() && t >= next.startsAt) this.#begin(next, t, null);
+  }
+
+  /**
+   * Creates a season. With no start time (or one in the past) it starts now,
+   * which resets everyone; otherwise it waits for its start time and resets then.
+   * A new season can't overlap the current one, and there's at most one waiting.
+   */
+  createSeason(adminId: string, input: { name: string; startsAt?: number | null; endsAt: number; startingCredits?: number }): Season {
+    this.tick();
+    const t = this.#now();
+    const v = this.#validSeason(input, t);
+    const active = this.#store.activeSeason();
+    if (this.#store.scheduledSeason()) throw new CasinoError(409, "A season is already waiting to start. Change or cancel it instead.");
+    const now = v.startsAt <= t;
+    if (now && active) throw new CasinoError(409, `${active.name} is still running. Stop it first, or start the new season after it ends.`);
+    if (active && v.startsAt < active.endsAt) throw new CasinoError(400, `It must start after ${active.name} ends.`);
+    const season = this.#store.addSeason({ name: v.name, state: "scheduled", startsAt: now ? t : v.startsAt, endsAt: v.endsAt, startingCredits: v.startingCredits, createdBy: adminId });
+    this.#event("season.create", adminId, { seasonId: season.id, name: season.name, startsAt: season.startsAt, endsAt: season.endsAt, startingCredits: season.startingCredits });
+    if (now) this.#begin(season, t, adminId);
+    return this.#store.season(season.id)!;
+  }
+
+  /** Changes the name and times of the waiting season, or the name and end of the current one. */
+  editSeason(adminId: string, id: number, input: { name: string; startsAt?: number | null; endsAt: number; startingCredits?: number }): Season {
+    this.tick();
+    const t = this.#now();
+    const s = this.#store.season(id);
+    if (!s || s.state === "ended") throw new CasinoError(404, "That season has ended or doesn't exist.");
+    const v = this.#validSeason({ ...input, startsAt: s.state === "active" ? s.startsAt : input.startsAt }, t, s.state === "active");
+    if (s.state === "scheduled") {
+      // Starting runs the reset, so it's never a side effect of an edit.
+      if (v.startsAt <= t) throw new CasinoError(400, "Pick a start time in the future, or use Start now.");
+      const active = this.#store.activeSeason();
+      if (active && v.startsAt < active.endsAt) throw new CasinoError(400, `It must start after ${active.name} ends.`);
+    }
+    const next = { name: v.name, startsAt: s.state === "active" ? s.startsAt : v.startsAt, endsAt: v.endsAt, startingCredits: s.state === "active" ? s.startingCredits : v.startingCredits };
+    this.#store.editSeason(id, next);
+    this.#event("season.edit", adminId, { seasonId: id, before: { name: s.name, startsAt: s.startsAt, endsAt: s.endsAt, startingCredits: s.startingCredits }, after: next });
+    this.tick();
+    return this.#store.season(id)!;
+  }
+
+  /** Starts the waiting season now, with its reset. */
+  startNow(adminId: string): Season {
+    this.tick();
+    const next = this.#store.scheduledSeason();
+    if (!next) throw new CasinoError(404, "No season is waiting to start.");
+    const active = this.#store.activeSeason();
+    if (active) throw new CasinoError(409, `${active.name} is still running. Stop it first.`);
+    if (next.endsAt <= this.#now()) throw new CasinoError(400, "Its end time has already passed. Change it first.");
+    this.#begin(next, this.#now(), adminId);
+    return this.#store.season(next.id)!;
+  }
+
+  cancelScheduled(adminId: string): void {
+    const next = this.#store.scheduledSeason();
+    if (!next) throw new CasinoError(404, "No season is waiting to start.");
+    this.#store.deleteScheduledSeason(next.id);
+    this.#event("season.cancel", adminId, { seasonId: next.id, name: next.name, startsAt: next.startsAt, endsAt: next.endsAt });
+  }
+
+  /** Stops the current season early: final standings are kept, and whoever holds the most chips wins. */
+  endSeason(adminId: string) {
+    this.tick();
+    const active = this.#store.activeSeason();
+    if (!active) throw new CasinoError(409, "No season is running.");
+    return this.#finish(active, this.#now(), adminId, "admin");
+  }
+
+  #validSeason(input: { name: string; startsAt?: number | null; endsAt: number; startingCredits?: number }, t: number, running = false) {
+    const name = input.name.trim();
+    if (name.length < 1 || name.length > 60) throw new CasinoError(400, "Give the season a name of 1-60 characters.");
+    const startsAt = input.startsAt ?? t;
+    if (!Number.isSafeInteger(startsAt)) throw new CasinoError(400, "Pick a start time.");
+    if (!Number.isSafeInteger(input.endsAt) || input.endsAt <= Math.max(startsAt, t)) {
+      throw new CasinoError(400, running ? "The end must be in the future." : "The end must be after the start, and in the future.");
+    }
+    const startingCredits = input.startingCredits ?? this.setting("startingCredits");
+    const spec = CASINO_SETTINGS.startingCredits;
+    if (!Number.isSafeInteger(startingCredits) || startingCredits < spec.min || startingCredits > spec.max) throw new CasinoError(400, "Starting chips must be a whole number, 0 or more.");
+    return { name, startsAt, endsAt: input.endsAt, startingCredits };
+  }
+
+  /** The season reset, then the season is on. */
+  #begin(season: Season, t: number, by: string | null): void {
+    const start = season.startingCredits;
+    const { reset, cleared } = this.#store.tx(() => {
+      let reset = 0;
+      let cleared = 0;
+      for (const a of this.#store.accounts()) {
+        const target = a.isPlayer ? start : 0;
+        if (a.balance !== target) {
+          this.#store.move(a.userId, target - a.balance, "season", `season:${season.id}`, t);
+          reset++;
+        }
+        cleared += a.balance;
+      }
+      this.#store.resetPlayers(season.id);
+      this.#store.beginSeason(season.id, t, by);
+      return { reset, cleared };
+    });
+    if (this.setting("startingCredits") !== start) this.#store.setSetting("startingCredits", start);
+    this.#event("season.start", by, { seasonId: season.id, name: season.name, startedAt: t, endsAt: season.endsAt, startingCredits: start, accountsReset: reset, chipsCleared: cleared, by: by ?? "schedule" });
+  }
+
+  #finish(active: Season, at: number, by: string | null, reason: "time" | "admin") {
+    const standings = this.#store.tx(() => this.#store.endSeason(active.id, at, by, reason));
+    const season = this.#store.season(active.id)!;
+    this.#event("season.end", by, {
+      seasonId: season.id,
+      name: season.name,
+      startedAt: season.startsAt,
+      endedAt: at,
+      reason,
+      players: standings.length,
+      winner: season.winnerId ? { userId: season.winnerId, name: season.winnerName, balance: season.winnerBalance } : null,
+      top: standings.slice(0, 10),
+    });
+    return { season, standings: standings.slice(0, 100) };
+  }
+
+  #requireSeason(): Season {
+    this.tick();
+    const s = this.#store.activeSeason();
+    if (!s) throw new CasinoError(409, "This season is over. The next one starts soon!");
+    return s;
+  }
+
+  // ---- season-end reminders ----
+
+  /** Hours before the end of a season when players are warned, largest first. */
+  reminderHours(): number[] {
+    const v = this.#store.setting("seasonReminderHours");
+    return Array.isArray(v) && v.every((h) => Number.isInteger(h)) ? (v as number[]) : DEFAULT_REMINDER_HOURS;
+  }
+
+  /** `null` goes back to the defaults (7 days, 24 hours, 12 hours). */
+  setReminderHours(adminId: string, hours: number[] | null): number[] {
+    const next = hours === null ? DEFAULT_REMINDER_HOURS : [...new Set(hours)].sort((a, b) => b - a);
+    if (next.length > 10 || !next.every((h) => Number.isInteger(h) && h >= 1 && h <= 24 * 366)) {
+      throw new CasinoError(400, "Reminders are up to 10 whole numbers of hours, from 1 to 8784.");
+    }
+    const before = this.reminderHours();
+    this.#store.setSetting("seasonReminderHours", next);
+    this.#event("settings.seasonReminderHours", adminId, { key: "seasonReminderHours", before, after: next });
+    return next;
+  }
+
+  /** The banner to show: the nearest reminder reached, or null. Doesn't count as shown. */
+  #reminder(season: Season | undefined, t: number) {
+    if (!season) return null;
+    const left = season.endsAt - t;
+    const reached = this.reminderHours().filter((h) => left <= h * HOUR_MS);
+    if (left <= 0 || reached.length === 0) return null;
+    return { hours: Math.min(...reached), endsAt: season.endsAt, name: season.name };
+  }
+
+  /**
+   * The desktop asks for this every few minutes. When a reminder is reached
+   * that the player hasn't been shown, it's returned (once) and logged. Reaching
+   * several at once (say, coming back with 10 hours left) shows only the nearest.
+   */
+  seasonNotice(userId: string) {
+    this.tick();
+    const t = this.#now();
+    const season = this.#store.activeSeason();
+    const banner = this.#reminder(season, t);
+    if (!banner || !season || !this.#store.player(userId)) return { banner, notice: null };
+    const sent = new Set(this.#store.noticesSent(season.id, userId));
+    const reached = this.reminderHours().filter((h) => season.endsAt - t <= h * HOUR_MS && !sent.has(h));
+    if (reached.length === 0) return { banner, notice: null };
+    for (const h of reached) this.#store.addNotice(season.id, userId, h, t);
+    this.#event("season.reminder", userId, { seasonId: season.id, hours: banner.hours, covers: reached, endsAt: season.endsAt, leftMs: season.endsAt - t });
+    return { banner, notice: { hours: banner.hours, endsAt: season.endsAt, name: season.name } };
   }
 
   houseEdgeBp(): number {
@@ -110,14 +421,16 @@ export class Casino {
    * Name, picture and perks are refreshed from Discord every time.
    */
   enter(p: CasinoPlayer, context: { ip?: string } = {}): void {
+    this.tick();
     const t = this.#now();
+    const season = this.#store.activeSeason();
+    const start = season ? season.startingCredits : 0;
     const isNew = this.#store.tx(() => {
-      const isNew = this.#store.upsertPlayer(p, t);
-      const start = this.setting("startingCredits");
-      if (isNew && start > 0) this.#store.move(p.userId, start, "grant", "season-start", t);
+      const isNew = this.#store.upsertPlayer(p, t, season?.id ?? null);
+      if (isNew && start > 0) this.#store.move(p.userId, start, "season", `season:${season!.id}`, t);
       return isNew;
     });
-    if (isNew) this.#event("player.join", p.userId, { name: p.name, startingCredits: this.setting("startingCredits"), nitro: p.nitro, booster: p.booster, ip: context.ip });
+    if (isNew) this.#event("player.join", p.userId, { name: p.name, seasonId: season?.id ?? null, startingCredits: start, nitro: p.nitro, booster: p.booster, ip: context.ip });
     const last = this.#visits.get(p.userId) ?? -Infinity;
     if (t - last > VISIT_GAP_MS) {
       this.#visits.set(p.userId, t);
@@ -128,12 +441,19 @@ export class Casino {
 
   /** What the lobby shows the player. */
   lobby(userId: string) {
+    this.tick();
     const t = this.#now();
     const p = this.#store.player(userId);
-    const today = utcDay(t);
-    const stats = this.#store.dayStats(userId, t - DAY_MS);
+    const s = this.settings();
+    const levels = vipLevels(s);
+    const season = this.#store.activeSeason();
+    const next = this.#store.scheduledSeason();
+    const last = this.#store.seasons().find((x) => x.state === "ended");
+    // "Today" never reaches back into the last season.
+    const since = Math.max(t - DAY_MS, season?.startsAt ?? last?.startsAt ?? 0);
+    const stats = this.#store.dayStats(userId, since);
     const online = this.#store.online(t - ONLINE_MS);
-    const top = this.#store.topWins(t - DAY_MS, 5);
+    const top = this.#store.topWins(since, 5);
     return {
       me: p && {
         name: p.name,
@@ -141,43 +461,117 @@ export class Casino {
         nitro: p.nitro,
         booster: p.booster,
         balance: this.#store.balance(userId),
-        vip: vipLevel(p.xp),
-        streak: p.streak,
-        checkedInToday: p.checkinDay === today,
-        checkin: { bonus: this.setting("checkinBonus"), boosterBonus: this.setting("boosterBonus"), xp: this.setting("checkinXp") },
+        vip: vipLevel(p.xp, levels),
+        daily: this.#daily(p, t, s),
         dropsToday: stats.drops,
         bestTodayBp: stats.bestBp,
       },
+      vipLevels: levels,
+      season: season ? { name: season.name, startsAt: season.startsAt, endsAt: season.endsAt, startingCredits: season.startingCredits } : null,
+      nextSeason: next ? { name: next.name, startsAt: next.startsAt, endsAt: next.endsAt, startingCredits: next.startingCredits } : null,
+      lastSeason: last ? { id: last.id, name: last.name, endedAt: last.endedAt, winnerName: last.winnerName, winnerBalance: last.winnerBalance } : null,
+      reminder: this.#reminder(season, t),
+      reminderHours: this.reminderHours(),
+      richest: this.#store.richest(20),
       topWins: top,
       online: { count: online.length, names: online.slice(0, 5).map((o) => o.name) },
       visits: this.#store.counter("visits"),
+      theme: this.theme(),
     };
   }
 
-  /** Once per UTC day: the bonus, plus the booster bonus for server boosters, and XP. */
-  checkIn(userId: string): { bonus: number; xp: number; streak: number; balance: number } {
+  /** The punch card as the player sees it, like the bot's /dailytimer. */
+  #daily(p: Player, t: number, s: Settings) {
+    const alive = p.punchAt !== null && t - p.punchAt <= PUNCH_RESET_MS;
+    const nextDay = !alive || p.streak >= CARD_DAYS ? 1 : p.streak + 1;
+    const rewards = Array.from({ length: CARD_DAYS }, (_, i) => s[`punchDay${i + 1}` as CasinoSetting]);
+    return {
+      /** Squares punched on the current card. */
+      day: alive ? p.streak : 0,
+      nextDay,
+      nextReward: rewards[nextDay - 1]!,
+      ready: p.punchAt === null || t - p.punchAt >= PUNCH_GAP_MS,
+      readyAt: p.punchAt === null ? t : p.punchAt + PUNCH_GAP_MS,
+      /** Punch before this to keep the card going (null when there's nothing to keep). */
+      keepBy: alive && p.streak < CARD_DAYS ? p.punchAt! + PUNCH_RESET_MS : null,
+      rewards,
+      surprise: { chanceBp: s.punchSurpriseChanceBp, min: s.punchSurpriseMin, max: s.punchSurpriseMax },
+      boosterBonus: p.booster ? s.boosterBonus : 0,
+      xp: s.punchXp * (p.booster ? 2 : 1),
+      fullCard: { bonusBp: s.fullCardBonusBp, hours: s.fullCardHours, until: p.bonusUntil !== null && p.bonusUntil > t ? p.bonusUntil : null },
+      now: t,
+    };
+  }
+
+  /** The bonus a player's next win gets, for the game windows. */
+  winBonus(userId: string) {
     const t = this.#now();
-    const today = utcDay(t);
-    const yesterday = utcDay(t - DAY_MS);
+    const s = this.settings();
+    const p = this.#store.player(userId);
+    const vip = vipLevel(p?.xp ?? 0, vipLevels(s));
+    const fullCard = p?.bonusUntil != null && p.bonusUntil > t;
+    return { vip: vip.level, vipBp: vip.bonusBp, fullCardBp: fullCard ? s.fullCardBonusBp : 0, fullCardUntil: fullCard ? p!.bonusUntil : null };
+  }
+
+  /** The bot's /dailytimer: when the next punch is ready and whether the full-card bonus is on. */
+  dailyTimer(userId: string) {
+    const p = this.#store.player(userId);
+    if (!p) throw new CasinoError(404, "Open the casino first.");
+    return this.#daily(p, this.#now(), this.settings());
+  }
+
+  /**
+   * The bot's /daily: punch the card once per 24 hours. Each day in a row pays
+   * more; more than 25 hours between punches starts the card over; a 1-in-4
+   * surprise bonus; and finishing day 7 gives a bonus on every win for 24 hours.
+   * Server Boosters also get the booster bonus and double XP.
+   */
+  punch(userId: string) {
+    const t = this.#now();
+    const s = this.settings();
+    const season = this.#requireSeason();
     const result = this.#store.tx(() => {
       const p = this.#store.player(userId);
       if (!p) throw new CasinoError(404, "Open the casino first.");
-      if (p.checkinDay === today) throw new CasinoError(409, "You've already checked in today. Come back tomorrow!");
-      const streak = p.checkinDay === yesterday ? p.streak + 1 : 1;
-      const bonus = this.setting("checkinBonus") + (p.booster ? this.setting("boosterBonus") : 0);
-      const xp = this.setting("checkinXp") * (p.booster ? 2 : 1);
-      this.#store.checkIn(userId, today, streak, xp);
-      const balance = bonus > 0 ? this.#store.move(userId, bonus, "grant", `checkin:${today}`, t) : this.#store.balance(userId);
-      return { bonus, xp, streak, balance, booster: p.booster };
+      const card = this.#daily(p, t, s);
+      if (!card.ready) throw new CasinoError(409, `Your next punch is ready in ${until(card.readyAt - t)}.`);
+      const day = card.nextDay;
+      const reward = card.rewards[day - 1]!;
+      // The surprise bonus: drawn here, on the server, from crypto randomness.
+      const roll = this.#random(0, BP);
+      const hit = roll < s.punchSurpriseChanceBp;
+      const surprise = hit ? this.#random(s.punchSurpriseMin, s.punchSurpriseMax + 1) : 0;
+      const boosterBonus = p.booster ? s.boosterBonus : 0;
+      const xp = s.punchXp * (p.booster ? 2 : 1);
+      const fullCardUntil = day === CARD_DAYS ? t + s.fullCardHours * HOUR_MS : null;
+      const total = reward + surprise + boosterBonus;
+      this.#store.punch(userId, t, day, xp, fullCardUntil);
+      const balance = total > 0 ? this.#store.move(userId, total, "daily", `daily:day${day}`, t) : this.#store.balance(userId);
+      return {
+        day,
+        reward,
+        surprise,
+        surpriseRoll: { roll, chanceBp: s.punchSurpriseChanceBp, hit },
+        boosterBonus,
+        total,
+        xp,
+        restarted: day === 1 && p.punchAt !== null && t - p.punchAt > PUNCH_RESET_MS && p.streak < CARD_DAYS,
+        fullCardUntil,
+        fullCardBonusBp: fullCardUntil ? s.fullCardBonusBp : 0,
+        balance,
+      };
     });
-    this.#event("player.checkin", userId, result);
-    return result;
+    this.#event("daily.punch", userId, { seasonId: season.id, ...result });
+    if (result.fullCardUntil) this.#event("daily.fullcard", userId, { bonusBp: result.fullCardBonusBp, until: result.fullCardUntil });
+    return { ...result, daily: this.dailyTimer(userId) };
   }
 
   /** A player's bets, newest first, each with its seeds: the server seed only once it's revealed. */
   bets(userId: string, limit: number, before?: number) {
     const seeds = new Map<number, { serverHash: string; clientSeed: string; serverSeed: string | null }>();
-    return this.#store.bets(userId, limit, before).map((b) => {
+    // Only this season's bets (or the last one's, between seasons).
+    const season = this.#store.activeSeason() ?? this.#store.seasons().find((s) => s.state === "ended");
+    return this.#store.bets(userId, limit, before, season?.startsAt ?? 0).map((b) => {
       let seed = seeds.get(b.seedId);
       if (!seed) {
         const s = this.#store.seed(b.seedId)!;
@@ -190,12 +584,13 @@ export class Casino {
 
   /** Every player and balance, for the Control Panel. */
   players(): (Player & { balance: number; vip: string })[] {
-    return this.#store.players().map((p) => ({ ...p, vip: vipLevel(p.xp).level }));
+    const levels = this.vipLevels();
+    return this.#store.players().map((p) => ({ ...p, vip: vipLevel(p.xp, levels).level }));
   }
 
-  /** Wagered, paid and the real edge, for the Control Panel. */
+  /** Wagered, paid (bonuses too) and the real edge, for the Control Panel. */
   takings(sinceMs: number) {
-    return this.#store.takings(this.#now() - sinceMs).map((r) => ({ ...r, edge: r.wagered ? 1 - r.paid / r.wagered : 0 }));
+    return this.#store.takings(this.#now() - sinceMs).map((r) => ({ ...r, edge: r.wagered ? 1 - (r.paid + r.bonus) / r.wagered : 0 }));
   }
 
   events(afterId: number, limit: number) {
@@ -266,9 +661,12 @@ export class Casino {
     if (!Number.isSafeInteger(input.amount) || input.amount < 1) reject(400, "Bet a whole number of credits, 1 or more.", "amount");
     if (!Number.isInteger(input.rows) || input.rows < MIN_ROWS || input.rows > MAX_ROWS) reject(400, `Pick ${MIN_ROWS}-${MAX_ROWS} rows.`, "rows");
     if (!RISKS.includes(input.risk)) reject(400, "Pick low, medium or high risk.", "risk");
+    this.tick();
+    if (!this.#store.activeSeason()) reject(409, "This season is over. The next one starts soon!", "season");
     if (this.#tooFast(userId, t)) reject(429, "Slow down: too many drops at once.", "rate");
 
-    const edge = this.houseEdgeBp();
+    const s = this.settings();
+    const edge = s.houseEdgeBp;
     this.#activeSeed(userId);
     try {
       const result = this.#store.tx(() => {
@@ -277,24 +675,33 @@ export class Casino {
         this.#store.move(userId, -input.amount, "bet", `plinkko:${requestId}`, t);
         const nonce = this.#store.takeNonce(seed.id);
         const d = drop({ serverSeed: seed.serverSeed, clientSeed: seed.clientSeed, nonce }, input, edge);
-        const cap = this.setting("maxPayout");
+        const cap = s.maxPayout;
         const capped = cap > 0 && d.payout > cap;
         if (capped) d.payout = cap;
-        const after = d.payout > 0 ? this.#store.move(userId, d.payout, "payout", `plinkko:${requestId}`, t) : before - input.amount;
+        let after = d.payout > 0 ? this.#store.move(userId, d.payout, "payout", `plinkko:${requestId}`, t) : before - input.amount;
+        // Bonuses on a win are paid on top, as their own ledger line, so the drop itself still verifies.
+        const p = this.#store.player(userId);
+        const vip = vipLevel(p?.xp ?? 0, vipLevels(s));
+        const fullCardBp = p?.bonusUntil != null && p.bonusUntil > t ? s.fullCardBonusBp : 0;
+        let bonus = bonusOn(d.payout - input.amount, vip.bonusBp + fullCardBp);
+        if (cap > 0) bonus = Math.min(bonus, Math.max(0, cap - d.payout));
+        const bonusDetail = bonus > 0 ? { amount: bonus, vip: vip.level, vipBp: vip.bonusBp, fullCardBp } : null;
+        if (bonus > 0) after = this.#store.move(userId, bonus, "bonus", `plinkko:${requestId}`, t);
         const bet = this.#store.addBet({
           userId,
           game: "plinkko",
           amount: input.amount,
           payout: d.payout,
           multiplierBp: d.multiplierBp,
-          detail: { rows: input.rows, risk: input.risk, path: d.path, slot: d.slot, ...(capped ? { cappedAt: cap } : {}) },
+          detail: { rows: input.rows, risk: input.risk, path: d.path, slot: d.slot, ...(capped ? { cappedAt: cap } : {}), ...(bonusDetail ? { bonus: bonusDetail } : {}) },
           seedId: seed.id,
           nonce,
           houseEdgeBp: edge,
+          bonus,
           balanceAfter: after,
           at: t,
         });
-        return { bet, d, before, seed, capped };
+        return { bet, d, before, seed, capped, bonusDetail };
       });
       this.#event("bet.settled", userId, {
         game: "plinkko",
@@ -307,7 +714,11 @@ export class Casino {
         slot: result.d.slot,
         multiplierBp: result.d.multiplierBp,
         payout: result.d.payout,
-        net: result.d.payout - input.amount,
+        bonus: result.bet.bonus,
+        bonusVip: result.bonusDetail?.vip ?? null,
+        bonusVipBp: result.bonusDetail?.vipBp ?? 0,
+        bonusFullCardBp: result.bonusDetail?.fullCardBp ?? 0,
+        net: result.d.payout + result.bet.bonus - input.amount,
         balanceBefore: result.before,
         balanceAfter: result.bet.balanceAfter,
         seedId: result.seed.id,
@@ -318,6 +729,9 @@ export class Casino {
         capped: result.capped,
         ip: context.ip,
       });
+      if (result.bonusDetail) {
+        this.#event("bet.bonus", userId, { game: "plinkko", requestId, betId: result.bet.id, profit: result.d.payout - input.amount, ...result.bonusDetail });
+      }
       return { ...result.bet, path: result.d.path, slot: result.d.slot };
     } catch (error) {
       if (error instanceof InsufficientFunds) return reject(409, "Not enough credits.", "funds");
@@ -359,6 +773,16 @@ export class Casino {
     const id = this.#store.addEvent(at, type, userId, data);
     this.#log.info({ event: type, eventId: id, user: userId, ...data }, `casino: ${type}`);
   }
+}
+
+/** 5h 12m, 12m 30s, 40s. */
+function until(ms: number): string {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (h) return `${h}h ${m}m`;
+  if (m) return `${m}m ${s % 60}s`;
+  return `${s}s`;
 }
 
 export class CasinoError extends Error {
