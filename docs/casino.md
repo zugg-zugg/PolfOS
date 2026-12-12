@@ -14,6 +14,10 @@ name and picture. Screens: `docs/casino-screens/`. Design references: `docs/casi
 | `src/casino/casino.ts` | The rules: bets in one transaction, seeds, the punch card, VIP bonuses, seasons, themes, settings, the event log. |
 | `src/portal/casino-routes.ts` | `/api/casino/*` for players, `/api/admin/casino/*` for the Control Panel (admin role only). |
 | `src/portal/public/casino.js` | Lobby, Plinkko, Provably Fair, Bet History windows. `casino.css` holds the UI kit and the themes. |
+| `src/casino/mines.ts` | Mines maths: multipliers, payouts and the mine layout from the seeds. Pure, so the verifier runs it too. |
+| `src/casino/mines-game.ts` | Mines rounds on the casino's books: start, reveal, cash out, auto-bet, stale rounds, settings. See [Mines](#mines). |
+| `src/portal/mines-routes.ts` | `/api/casino/mines/*` for players, `/api/admin/casino/mines/*` for the Control Panel. |
+| `src/portal/public/mines.js`, `mines.css`, `admin-mines.js` | The Mines window, its check in the Provably Fair window, and the Control Panel's Mines section. |
 
 ## The daily punch card
 
@@ -143,3 +147,76 @@ Until then the casino uses test chips in its own database, apart from the Discor
    payout, bonus, daily, season, grant), behind the same transaction rules. The games, seeds and
    logs don't change.
 4. Create the first real season from the Seasons tab, with its dates and starting chips.
+
+## Mines
+
+A 5×5 board hides 1 to 24 mines. The player picks a bet and the number of mines, then turns tiles
+one at a time. Each safe tile (a gold star chip) raises the multiplier; a mine loses the bet. They
+can cash out after any safe tile. **Pick Random Tile** turns one at random. When the round ends the
+whole board is shown. **Auto-bet**: tick it, click tiles to pick a pattern, and set how many rounds
+and optional stop-if-down / stop-if-up limits; each round turns the pattern in the order picked and
+cashes out if every tile was safe. Clicking a tile with no round going starts one with the current
+bet and turns that tile.
+
+**Maths.** After k safe tiles with m mines the fair multiplier is
+C(25, k) / C(25 − m, k) = ∏ (25 − i) / (25 − m − i) for i = 0..k−1. We pay that × (1 − house edge),
+computed exactly with whole numbers and rounded down to a basis point, so any plan ("turn k tiles,
+then cash out") returns 1 − edge and never more. Payouts are whole chips, rounded down. The tests
+check every mine count and every k, plus a million simulated rounds.
+
+**Provably fair.** Each round uses one nonce of the player's seeds. The mines are the first m tiles
+of a Fisher-Yates draw over tiles 0-24: float i (from the same HMAC stream as Plinkko) picks one of
+the 25 − i tiles left. The layout never leaves the server while the round is open, and the player's
+seeds can't be changed (revealed) until it ends. Bet History's **Verify** opens the Provably Fair
+window's "Verify a Mines round" box, which redoes the draw in the browser and compares it with the
+casino's board.
+
+**Server authority.** The round lives in the `mines_rounds` table (casino migration 4). The bet is taken
+when it starts, in one transaction with the nonce; balances can't go below zero. One open round per
+player (a unique index backs it up). Reloading or reopening the window resumes it. Tiles, cash-outs
+and starts are rate-limited per player (8 a second by default). A round becomes a row in `bets`
+(game `mines`) when it ends, so history, takings, leaderboards and the books check all include it.
+
+**Stale rounds.** A round with no clicks for the stale timeout (60 minutes by default) is settled
+for the player: cashed out at the multiplier they had reached, or, if they hadn't turned a tile,
+their bet is returned. This is the fairest rule we found: nothing is lost for walking away, and no
+risk is taken on their behalf. The portal checks every minute and on every Mines request. An admin
+can settle an open round the same way from the Control Panel.
+
+**Caps.** If a max multiplier or max payout is set and a round reaches it, the round is cashed out
+for the player at the cap (more tiles could only add risk). A round keeps the house edge it started
+with; the caps are read when it pays.
+
+### Mines settings (Control Panel, Casino tab, Mines)
+
+| Setting | Default | Notes |
+|---|---|---|
+| Game open | On | Off: no new rounds; open rounds can still be finished. |
+| Auto-bet allowed | On | |
+| House edge | 1 % | 0-10 %. Separate from Plinkko's. |
+| Fewest / most mines | 1 / 24 | |
+| Mines picked when the window opens | 3 | Clamped to the fewest/most. |
+| Min bet / max bet | Off / off | 0 = off. |
+| Max payout per round | Off | 0 = off. |
+| Max multiplier | Off | Whole ×; 0 = off. |
+| Stale round timeout | 60 minutes | 0 = never. |
+| Most rounds in one auto-bet run | 1,000 | |
+| Clicks per player per second | 8 | Starts, tiles and cash-outs. |
+
+The section also shows Mines' takings (rounds, wagered, paid, house won and real edge for 24 hours,
+7 days and all time), how rounds ended, and every open round with what it pays now and when it
+would be settled, with a **Close** button. Every change is in the admin history and the event log.
+
+### Mines events
+
+Same table and log line as the rest (`component: "casino"`). Types: `mines.start`, `mines.reveal`,
+`mines.cashout`, `mines.bust`, `mines.autocashout` (`outcome` is `cleared`, `capped`, `stale` or
+`admin`; `reason` says why for the last two), `mines.void` (settled as stale or by an admin before any tile: bet returned),
+`bet.rejected` (`game: "mines"`, `action` = start / reveal / cashout / auto / seed-rotate, `reason`),
+`bet.error`, and `settings.mines.<key>` (before and after). Round events carry `game`, `roundId`,
+`requestId`, `ip`, `amount`, `mines`, `tiles` (safe tiles turned), `revealed`, `tile`,
+`multiplierBp`, `payout`, `balanceBefore`, `balanceAfter`, `seedId`, `serverHash`, `clientSeed`,
+`nonce`, `houseEdgeBp` and `auto`; the ending ones add `betId`, `outcome`, `mineTiles`, `net`,
+`capped` and `durationMs`.
+
+Screens: `docs/casino-screens/mines-*.png`.

@@ -93,7 +93,11 @@ export function createMines({ os, onSignedOut }) {
     trimPattern();
     draw();
   });
-  autoOn.addEventListener("change", () => draw());
+  autoOn.addEventListener("change", () => {
+    // Picking a pattern starts from a clean board.
+    ended = null;
+    draw();
+  });
   clearButton.addEventListener("click", () => {
     sound.click();
     pattern.clear();
@@ -415,9 +419,9 @@ export function createMinesVerifier() {
     const same = bet && v.client.value.trim() === bet.clientSeed && Number(v.nonce.value) === bet.nonce && m === bet.detail.mines;
     const hashOk = same && (await sha256Hex(serverSeed)) === bet.serverHash;
     const turned = new Set(same ? bet.detail.revealed : []);
-    const mini = h("div", { class: "mgrid mini-grid", style: "width:150px;gap:3px;margin:6px 0" },
+    const mini = h("div", { class: "mines-mini" },
       [...Array(TILES).keys()].map((i) => h("span", {
-        style: `aspect-ratio:1;border-radius:3px;border:1px solid #0004;background:${layout.includes(i) ? (turned.has(i) ? "#cc0000" : "#222") : turned.has(i) ? "#ffd700" : "#9fd3a8"}`,
+        class: [layout.includes(i) ? "m" : "", turned.has(i) ? "t" : ""].join(" ").trim(),
         title: `Tile ${i + 1}${layout.includes(i) ? ": mine" : ""}`,
       })));
     fill(out,
@@ -461,8 +465,5 @@ export function createMinesVerifier() {
 
 export function minesArt() {
   const cells = [0, 0, 1, 0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0];
-  return h("div", { class: "mgrid", style: "width:110px;grid-template-columns:repeat(5,1fr);gap:3px" },
-    cells.map((c) => h("span", {
-      style: `aspect-ratio:1;border-radius:3px;${c === 1 ? "background:radial-gradient(circle at 35% 30%,#fff6b0,#ffd700 55%,#b8860b)" : c === 2 ? "background:radial-gradient(circle at 35% 35%,#666,#000 60%);box-shadow:0 0 6px #ff2a2a" : "background:linear-gradient(160deg,#5aa8ff,#0054e3)"};border:1px solid #0006`,
-    })));
+  return h("div", { class: "mines-art", "aria-hidden": "true" }, cells.map((c) => h("span", { class: c === 1 ? "s" : c === 2 ? "m" : "" })));
 }

@@ -259,10 +259,10 @@ export function createCasinoLobby({ os, onSignedOut }) {
     return h("div", { class: "mini" },
       h("h4", {}, h("span", {}, "Top Drop Today!!!"), h("span", { class: "badge hot" }, "HOT!")),
       h("div", { class: "feature" },
-        h("div", { class: "lbl" }, "BIGGEST PLINKKO WIN TODAY"),
+        h("div", { class: "lbl" }, "BIGGEST WIN TODAY"),
         h("div", { class: "led" }, top ? num(top.payout) : "0"),
         h("button", { class: "go", type: "button", style: "height:40px;padding:0 24px;font-size:18px;justify-self:end", onclick: () => go("plinkko") }, "Play Plinkko Now! »"),
-        h("div", { style: "grid-column:span 2" }, top ? `${top.name} hit ${exact(top.multiplierBp)} today. Your turn!` : "No big wins yet today. Be the first!")));
+        h("div", { style: "grid-column:span 2" }, top ? `${top.name} hit ${exact(top.multiplierBp)} on ${top.game === "mines" ? "Mines" : "Plinkko"} today. Your turn!` : "No big wins yet today. Be the first!")));
   }
 
   function room() {
