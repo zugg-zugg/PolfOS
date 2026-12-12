@@ -115,6 +115,29 @@ CREATE TABLE standings (
   PRIMARY KEY (season_id, rank)
 );
 `,
+  // 4: Mines rounds. Open rounds live here; the layout never leaves the server until the round ends.
+  `
+CREATE TABLE mines_rounds (
+  id INTEGER PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  mines INTEGER NOT NULL,
+  seed_id INTEGER NOT NULL REFERENCES seeds (id),
+  nonce INTEGER NOT NULL,
+  house_edge_bp INTEGER NOT NULL,
+  revealed TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL,
+  auto INTEGER NOT NULL DEFAULT 0,
+  request_id TEXT,
+  ip TEXT,
+  bet_id INTEGER REFERENCES bets (id),
+  started_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  ended_at INTEGER
+);
+CREATE UNIQUE INDEX mines_open_round ON mines_rounds (user_id) WHERE status = 'open';
+CREATE INDEX mines_rounds_status ON mines_rounds (status, updated_at);
+`,
 ];
 
 export interface Player {
@@ -219,6 +242,11 @@ export class CasinoStore {
         this.#db.pragma(`user_version = ${i + 1}`);
       }
     });
+  }
+
+  /** For games that keep their own tables (src/casino/mines-game.ts). Use inside tx() for writes. */
+  get db(): Database.Database {
+    return this.#db;
   }
 
   close(): void {
