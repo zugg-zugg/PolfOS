@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Casino, CASINO_SETTINGS, type CasinoSetting, CasinoError, vipLevel, VIP_LEVELS } from "../casino/casino.ts";
+import { Casino, CASINO_SETTINGS, type CasinoSetting, CasinoError, THEMES } from "../casino/casino.ts";
 import { RISKS } from "../casino/plinkko.ts";
 import type { Store } from "../core/store.ts";
 import { HttpError, type PortalHandler, parse, readJson } from "./server.ts";
@@ -12,6 +12,9 @@ const Bodies = {
   seed: z.object({ clientSeed: z.string().max(200).optional() }),
   grant: z.object({ userId: z.string().regex(/^\d{5,25}$/), amount: z.int(), reason: z.string().trim().min(1).max(200) }),
   settings: z.record(z.string(), z.int().nullable()),
+  theme: z.object({ theme: z.string() }),
+  seasonStart: z.object({ name: z.string().max(200), plannedEnd: z.int().optional(), startingCredits: z.int().optional() }),
+  seasonEnd: z.object({ confirm: z.literal(true) }),
 };
 
 /** Turns the casino's refusals into HTTP errors. */
@@ -44,19 +47,32 @@ export function casinoRoutes(o: { casino: Casino; store: Store; now: () => numbe
 
     "GET /api/casino/lobby": ({ viewer }) => casino.lobby(viewer.userId),
 
-    "POST /api/casino/checkin": ({ viewer }) => casino.checkIn(viewer.userId),
+    /** The bot's /daily and /dailytimer. */
+    "POST /api/casino/daily": ({ viewer }) => casino.punch(viewer.userId),
+    "GET /api/casino/daily": ({ viewer }) => casino.dailyTimer(viewer.userId),
+
+    /** The look admins picked, for everyone. */
+    "GET /api/casino/theme": () => ({ theme: casino.theme() }),
+
+    /** Past seasons and their final standings. */
+    "GET /api/casino/seasons": () => casino.seasons(),
+    "GET /api/casino/season": ({ url }) => casino.standings(Number(url.searchParams.get("id"))),
 
     "GET /api/casino/plinkko": ({ viewer }) => ({
       ...casino.plinkkoTables(),
       balance: casino.balance(viewer.userId),
       maxPayout: casino.setting("maxPayout"),
       seeds: casino.seeds(viewer.userId),
+      bonus: casino.winBonus(viewer.userId),
+      season: casino.season() !== null,
+      theme: casino.theme(),
     }),
 
     "POST /api/casino/plinkko/drop": async ({ req, viewer, client }) => {
       const { requestId, ...bet } = parse(Bodies.plinkko, await readJson(req));
       const b = casino.playPlinkko(viewer.userId, bet, { requestId, ip: client.address });
-      return { id: b.id, path: b.path, slot: b.slot, multiplierBp: b.multiplierBp, payout: b.payout, balance: b.balanceAfter, nonce: b.nonce };
+      const bonus = (b.detail as { bonus?: unknown }).bonus ?? null;
+      return { id: b.id, path: b.path, slot: b.slot, multiplierBp: b.multiplierBp, payout: b.payout, bonus, balance: b.balanceAfter, nonce: b.nonce };
     },
 
     "GET /api/casino/seeds": ({ viewer }) => casino.seeds(viewer.userId),
@@ -72,20 +88,45 @@ export function casinoRoutes(o: { casino: Casino; store: Store; now: () => numbe
     "GET /api/admin/casino": () => ({
       settings: casino.settings(),
       defaults: Object.fromEntries(Object.entries(CASINO_SETTINGS).map(([k, v]) => [k, v.default])),
-      vipLevels: VIP_LEVELS,
+      vipLevels: casino.vipLevels(),
+      theme: casino.theme(),
+      themes: THEMES,
+      seasons: casino.seasons(),
       takings: { day: casino.takings(24 * 3600_000), week: casino.takings(7 * 24 * 3600_000), all: casino.takings(o.now()) },
       books: casino.books(),
-      players: casino.players().map((p) => ({ ...p, vip: vipLevel(p.xp).level })),
+      players: casino.players(),
     }),
 
     "POST /api/admin/casino/settings": async ({ req, viewer }) => {
       const input = parse(Bodies.settings, await readJson(req));
+      for (const key of Object.keys(input)) if (!(key in CASINO_SETTINGS)) throw new HttpError(400, `Unknown setting: ${key}`);
+      const settings = casino.setSettings(viewer.userId, input as Partial<Record<CasinoSetting, number | null>>);
       for (const [key, value] of Object.entries(input)) {
-        if (!(key in CASINO_SETTINGS)) throw new HttpError(400, `Unknown setting: ${key}`);
-        casino.setSetting(viewer.userId, key as CasinoSetting, value);
         o.store.logAdmin(viewer.userId, viewer.name, "casino setting", JSON.stringify({ key, value }), o.now());
       }
-      return casino.settings();
+      return settings;
+    },
+
+    "POST /api/admin/casino/theme": async ({ req, viewer }) => {
+      const { theme } = parse(Bodies.theme, await readJson(req));
+      casino.setTheme(viewer.userId, theme);
+      o.store.logAdmin(viewer.userId, viewer.name, "casino theme", theme, o.now());
+      return { theme };
+    },
+
+    "POST /api/admin/casino/season/start": async ({ req, viewer }) => {
+      const input = parse(Bodies.seasonStart, await readJson(req));
+      const season = casino.startSeason(viewer.userId, input);
+      o.store.logAdmin(viewer.userId, viewer.name, "casino season start", JSON.stringify({ id: season.id, name: season.name, plannedEnd: season.plannedEnd, startingCredits: season.startingCredits }), o.now());
+      return season;
+    },
+
+    /** Needs { confirm: true }: it stops play and records the final standings. */
+    "POST /api/admin/casino/season/end": async ({ req, viewer }) => {
+      parse(Bodies.seasonEnd, await readJson(req));
+      const r = casino.endSeason(viewer.userId);
+      o.store.logAdmin(viewer.userId, viewer.name, "casino season end", JSON.stringify({ id: r.season.id, name: r.season.name, winner: r.season.winnerName, balance: r.season.winnerBalance }), o.now());
+      return r;
     },
 
     "POST /api/admin/casino/grant": async ({ req, viewer }) => {

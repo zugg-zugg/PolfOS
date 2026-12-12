@@ -262,6 +262,7 @@ const APPS = {
   casino: {
     title: "Polfwack Casino — Lobby",
     icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    casino: true,
     size: [1020, 720],
     pad: false,
     create: () => createCasinoLobby({ os, onSignedOut: () => signedOut() }),
@@ -269,6 +270,7 @@ const APPS = {
   plinkko: {
     title: "Plinkko — Polfwack Casino",
     icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    casino: true,
     size: [800, 680],
     pad: false,
     create: () => createPlinkko({ os, onSignedOut: () => signedOut() }),
@@ -276,6 +278,7 @@ const APPS = {
   "casino-fair": {
     title: "Provably Fair — Polfwack Casino",
     icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    casino: true,
     size: [520, 560],
     pad: false,
     create: () => createFairness({ os, onSignedOut: () => signedOut() }),
@@ -283,6 +286,7 @@ const APPS = {
   "casino-history": {
     title: "Bet History — Polfwack Casino",
     icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    casino: true,
     size: [620, 460],
     pad: false,
     create: () => createHistory({ os, onSignedOut: () => signedOut() }),
@@ -450,6 +454,8 @@ function openApp(id, spec = APPS[id]) {
   el.style.height = `${height}px`;
   el.style.left = `${Math.max(0, (area.width - width) / 2 + offset - 40)}px`;
   el.style.top = `${Math.max(0, (area.height - height) / 2 + offset - 30)}px`;
+  // The casino windows follow the casino theme (body[data-casino-theme]) instead of the desktop one.
+  if (spec.casino) el.classList.add("casino-win");
   el.addEventListener("animationend", () => el.classList.remove("opening"), { once: true });
   draggable(el, titlebar, id);
   resizable(el, id);

@@ -612,14 +612,16 @@ test("the casino: Discord name and perks, starting chips, drops, and admin-only 
   assert.equal(lobby.me.balance, 20_000);
   assert.equal(lobby.visits, 1);
 
-  const checkin = (await call("/api/casino/checkin", { method: "POST", cookie: player })).json;
-  assert.equal(checkin.bonus, 2000, "boosters get the extra bonus");
+  const punch = (await call("/api/casino/daily", { method: "POST", cookie: player })).json;
+  assert.deepEqual([punch.day, punch.reward, punch.boosterBonus, punch.xp], [1, 2000, 1000, 200], "boosters get the extra bonus and double XP");
+  assert.equal((await call("/api/casino/daily", { method: "POST", cookie: player })).status, 409, "once per 24 hours");
+  assert.equal((await call("/api/casino/daily", { cookie: player })).json.ready, false);
 
   const table = (await call("/api/casino/plinkko", { cookie: player })).json;
   assert.equal(table.tables.medium[10].length, 11);
   const drop = (await call("/api/casino/plinkko/drop", { method: "POST", cookie: player, body: { amount: 100, rows: 10, risk: "medium" } })).json;
   assert.equal(drop.path.length, 10);
-  assert.equal(drop.balance, 22_000 - 100 + drop.payout);
+  assert.equal(drop.balance, 20_000 + punch.total - 100 + drop.payout + (drop.bonus?.amount ?? 0));
   assert.equal((await call("/api/casino/plinkko/drop", { method: "POST", cookie: player, body: { amount: 10 ** 9, rows: 10, risk: "medium" } })).status, 409);
   assert.equal((await call("/api/casino/plinkko/drop", { method: "POST", cookie: player, body: { amount: 1, rows: 20, risk: "medium" } })).status, 400);
   const bets = (await call("/api/casino/bets", { cookie: player })).json;
@@ -636,6 +638,23 @@ test("the casino: Discord name and perks, starting chips, drops, and admin-only 
   const granted = await call("/api/admin/casino/grant", { method: "POST", cookie: admin, body: { userId: "400000000000000004", amount: 50, reason: "test" } });
   assert.equal(granted.status, 200);
   assert.deepEqual(store.adminLog(10).map((a) => a.action).sort(), ["casino grant", "casino setting", "casino setting"]);
+
+  // The theme and seasons: admin only, confirmed, and in the admin history.
+  assert.equal((await call("/api/admin/casino/theme", { method: "POST", cookie: player, body: { theme: "christmas" } })).status, 403);
+  assert.equal((await call("/api/admin/casino/theme", { method: "POST", cookie: admin, body: { theme: "christmas" } })).status, 200);
+  assert.equal((await call("/api/casino/theme", { cookie: player })).json.theme, "christmas");
+  assert.equal((await call("/api/admin/casino/season/end", { method: "POST", cookie: player, body: { confirm: true } })).status, 403);
+  assert.equal((await call("/api/admin/casino/season/end", { method: "POST", cookie: admin, body: {} })).status, 400, "needs confirming");
+  const ended = (await call("/api/admin/casino/season/end", { method: "POST", cookie: admin, body: { confirm: true } })).json;
+  assert.equal(ended.season.winnerName, "User 400000000000000004");
+  assert.equal((await call("/api/casino/plinkko/drop", { method: "POST", cookie: player, body: { amount: 1, rows: 10, risk: "medium" } })).status, 409);
+  const seasons = (await call("/api/casino/seasons", { cookie: player })).json;
+  assert.equal(seasons.current, null);
+  assert.equal((await call(`/api/casino/season?id=${seasons.past[0].id}`, { cookie: player })).json.standings.length, 1);
+  const started = await call("/api/admin/casino/season/start", { method: "POST", cookie: admin, body: { name: "Season 2027", startingCredits: 700 } });
+  assert.equal(started.status, 200);
+  assert.equal((await call("/api/casino/lobby", { cookie: player })).json.me.balance, 700);
+  assert.deepEqual(store.adminLog(10).map((a) => a.action).filter((a) => /theme|season/.test(a)).sort(), ["casino season end", "casino season start", "casino theme"]);
   const panel = (await call("/api/admin/casino", { cookie: admin })).json;
   assert.equal(panel.players.length, 1);
   assert.equal(panel.takings.all[0].bets, 1);

@@ -30,6 +30,8 @@ export function createAdmin({ onSignedOut }) {
   let closed = false;
   /** On the Now Playing tab: redraws what's on air without touching the search box. */
   let refreshNow = null;
+  /** On the Seasons tab: the past season whose standings are shown. */
+  let seasonView = null;
   /** The folder last browsed, kept when the playlist view redraws. */
   let browseDir = "";
 
@@ -246,40 +248,77 @@ export function createAdmin({ onSignedOut }) {
       if (!c) return null;
       const n = (v) => Number(v).toLocaleString();
       const pct = (x) => `${(x * 100).toFixed(2)} %`;
+      const save = (payload, msg = "Saved. It applies straight away.") => act("/api/admin/casino/settings", payload, msg);
       const field = (key, label, unit, scale = 1) => {
         const input = h("input", { type: "number", min: 0, step: scale === 100 ? 0.01 : 1, value: c.settings[key] / scale, "aria-label": label });
         return h("div", { class: "im-row cp-left" },
           h("label", { class: "cp-setting" }, `${label}: `, input, unit ? ` ${unit}` : ""),
-          h("button", { class: "btn primary", type: "button", onclick: () => act("/api/admin/casino/settings", { [key]: Math.round(Number(input.value) * scale) }, "Saved. It applies straight away.") }, "Save"),
-          h("button", { class: "btn", type: "button", onclick: () => act("/api/admin/casino/settings", { [key]: null }, "Back to the default.") }, `Default (${n(c.defaults[key] / scale)})`));
+          h("button", { class: "btn primary", type: "button", onclick: () => save({ [key]: Math.round(Number(input.value) * scale) }) }, "Save"),
+          h("button", { class: "btn", type: "button", onclick: () => save({ [key]: null }, "Back to the default.") }, `Default (${n(c.defaults[key] / scale)})`));
       };
+      // Inputs saved together with one button, so related settings (like the VIP thresholds) move as one.
+      const inputs = {};
+      const box = (key, label, scale = 1) => {
+        const input = h("input", { type: "number", min: 0, step: scale === 100 ? 0.01 : 1, value: c.settings[key] / scale, "aria-label": label, style: "width:90px" });
+        inputs[key] = { input, scale };
+        return input;
+      };
+      const saveAll = (keys) => save(Object.fromEntries(keys.map((k) => [k, Math.round(Number(inputs[k].input.value) * inputs[k].scale)])));
+      const defaults = (keys) => save(Object.fromEntries(keys.map((k) => [k, null])), "Back to the defaults.");
+      const buttons = (keys) => h("div", { class: "im-row cp-left" },
+        h("button", { class: "btn primary", type: "button", onclick: () => saveAll(keys) }, "Save"),
+        h("button", { class: "btn", type: "button", onclick: () => defaults(keys) }, "Defaults"));
+
+      const days = [1, 2, 3, 4, 5, 6, 7].map((d) => `punchDay${d}`);
+      const punchKeys = [...days, "punchSurpriseChanceBp", "punchSurpriseMin", "punchSurpriseMax", "fullCardBonusBp", "fullCardHours", "boosterBonus", "punchXp"];
+      const vipKeys = ["vipSilverXp", "vipGoldXp", "vipPlatinumXp", "vipBronzeBonusBp", "vipSilverBonusBp", "vipGoldBonusBp", "vipPlatinumBonusBp"];
+      const theme = h("select", { "aria-label": "Casino theme" }, Object.entries(c.themes).map(([id, name]) => h("option", { value: id, selected: id === c.theme }, name)));
+
       const who = h("select", { "aria-label": "Player" }, c.players.map((p) => h("option", { value: p.userId }, `${p.name} (${n(p.balance)})`)));
       const amount = h("input", { type: "number", step: 1, value: 1000, "aria-label": "Chips" });
       const reason = h("input", { type: "text", maxlength: 200, placeholder: "Reason (kept in the log)", "aria-label": "Reason" });
-      const takings = (label, rows) => rows.map((r) => h("tr", {}, h("td", {}, label), h("td", {}, r.game), h("td", {}, n(r.bets)), h("td", {}, n(r.wagered)), h("td", {}, n(r.paid)),
-        h("td", { title: "1 − paid ÷ wagered. Swings a lot over few bets." }, pct(r.edge))));
+      const takings = (label, rows) => rows.map((r) => h("tr", {}, h("td", {}, label), h("td", {}, r.game), h("td", {}, n(r.bets)), h("td", {}, n(r.wagered)), h("td", {}, n(r.paid)), h("td", {}, n(r.bonus)),
+        h("td", { title: "1 − (paid + bonuses) ÷ wagered. Swings a lot over few bets." }, pct(r.edge))));
       return h("div", {},
+        h("fieldset", { class: "group" }, h("legend", {}, "Look"),
+          h("div", { class: "im-row cp-left" }, h("label", { class: "cp-setting" }, "Casino theme: ", theme),
+            h("button", { class: "btn primary", type: "button", onclick: () => act("/api/admin/casino/theme", { theme: theme.value }, "Theme changed. Everyone in the casino sees it within 30 seconds.") }, "Apply")),
+          h("div", { class: "muted" }, "Changes the casino's pages and window title bars for everyone. Switch back to Classic after Christmas.")),
         h("fieldset", { class: "group" }, h("legend", {}, "Takings"),
-          h("table", { class: "cp-table" }, h("tr", {}, ["Period", "Game", "Bets", "Wagered", "Paid", "Real edge"].map((t) => h("th", {}, t))),
+          h("table", { class: "cp-table" }, h("tr", {}, ["Period", "Game", "Bets", "Wagered", "Paid", "Bonuses", "Real edge"].map((t) => h("th", {}, t))),
             takings("24 hours", c.takings.day), takings("7 days", c.takings.week), takings("All time", c.takings.all)),
           h("div", { class: c.books.mismatched.length ? "bad" : "muted" }, c.books.mismatched.length
             ? `Books DON'T balance for: ${c.books.mismatched.join(", ")}`
             : `Books balance: ${n(c.books.balances)} chips held = ${n(c.books.ledger)} in the ledger.`)),
         h("fieldset", { class: "group" }, h("legend", {}, "Rules"),
           field("houseEdgeBp", "House edge", "%", 100),
-          field("maxPayout", "Max payout per drop (0 = off)", "chips"),
-          h("div", { class: "muted" }, "Plinkko's tables are rescaled to the house edge, so players get back 100 % minus the edge over many drops.")),
-        h("fieldset", { class: "group" }, h("legend", {}, "Daily check-in and VIP"),
-          field("checkinBonus", "Check-in bonus", "chips"),
-          field("boosterBonus", "Extra for Server Boosters", "chips"),
-          field("checkinXp", "XP per check-in (boosters get double)", "XP"),
-          h("div", { class: "muted" }, `VIP levels: ${c.vipLevels.map((l) => `${l.name} ${n(l.xp)} XP`).join(" · ")}. Nitro members get a gold star.`)),
+          field("maxPayout", "Max payout per drop, bonuses included (0 = off)", "chips"),
+          h("div", { class: "muted" }, "Plinkko's tables are rescaled to the house edge, so players get back 100 % minus the edge over many drops (before VIP and full-card bonuses).")),
+        h("fieldset", { class: "group" }, h("legend", {}, "Daily punch card"),
+          h("table", { class: "cp-table" }, h("tr", {}, days.map((_, i) => h("th", {}, `Day ${i + 1}`))), h("tr", {}, days.map((k, i) => h("td", {}, box(k, `Day ${i + 1} chips`))))),
+          h("div", { class: "im-row cp-left" },
+            h("label", { class: "cp-setting" }, "Surprise bonus chance: ", box("punchSurpriseChanceBp", "Surprise chance", 100), " %"),
+            h("label", { class: "cp-setting" }, "from ", box("punchSurpriseMin", "Surprise lowest"), " to ", box("punchSurpriseMax", "Surprise highest"), " chips")),
+          h("div", { class: "im-row cp-left" },
+            h("label", { class: "cp-setting" }, "Full card (day 7) bonus: +", box("fullCardBonusBp", "Full card bonus", 100), " % on every win for ", box("fullCardHours", "Full card hours"), " hours")),
+          h("div", { class: "im-row cp-left" },
+            h("label", { class: "cp-setting" }, "Server Booster extra: ", box("boosterBonus", "Booster bonus"), " chips"),
+            h("label", { class: "cp-setting" }, "XP per punch: ", box("punchXp", "XP per punch"), " (boosters get double)")),
+          buttons(punchKeys),
+          h("div", { class: "muted" }, "Same rules as the Discord bot's /daily: one punch per 24 hours, and more than 25 hours between punches starts the card over at day 1.")),
+        h("fieldset", { class: "group" }, h("legend", {}, "VIP levels"),
+          h("table", { class: "cp-table" }, h("tr", {}, ["Level", "XP needed", "Bonus on wins"].map((t) => h("th", {}, t))),
+            c.vipLevels.map((l) => h("tr", {}, h("td", {}, l.name),
+              h("td", {}, l.name === "Bronze" ? "0 (everyone)" : box(`vip${l.name}Xp`, `${l.name} XP`)),
+              h("td", {}, "+", box(`vip${l.name}BonusBp`, `${l.name} bonus`, 100), " %")))),
+          buttons(vipKeys),
+          h("div", { class: "muted" }, "The bonus is a share of the profit on a winning drop, paid as its own line (so drops still verify), and stacks with the full-card bonus. Each level needs more XP than the one below. Nitro members get a gold star.")),
         h("fieldset", { class: "group" }, h("legend", {}, "Give or take chips"),
           c.players.length === 0 ? h("p", { class: "muted" }, "No one has opened the casino yet.") : h("div", { class: "im-row cp-left" }, who, amount, reason,
             h("button", { class: "btn primary", type: "button", onclick: () => act("/api/admin/casino/grant", { userId: who.value, amount: Math.trunc(Number(amount.value)), reason: reason.value }, (r) => `Done. Their balance is ${n(r.balance)}.`) }, "Apply")),
           h("div", { class: "muted" }, "Negative amounts take chips away. Every grant is in the casino's event log and the admin history.")),
         h("fieldset", { class: "group" }, h("legend", {}, `Players (${c.players.length})`),
-          h("table", { class: "cp-table" }, h("tr", {}, ["Player", "Chips", "VIP", "XP", "Streak", "Perks", "Last seen"].map((t) => h("th", {}, t))),
+          h("table", { class: "cp-table" }, h("tr", {}, ["Player", "Chips", "VIP", "XP", "Card day", "Perks", "Last seen"].map((t) => h("th", {}, t))),
             c.players.map((p) => h("tr", {}, h("td", {}, p.name), h("td", {}, n(p.balance)), h("td", {}, p.vip), h("td", {}, n(p.xp)), h("td", {}, String(p.streak)),
               h("td", {}, [p.nitro ? "Nitro" : "", p.booster ? "Booster" : ""].filter(Boolean).join(", ") || "—"), h("td", {}, new Date(p.seenAt).toLocaleString()))))),
       );
@@ -288,16 +327,63 @@ export function createAdmin({ onSignedOut }) {
     async seasons() {
       const c = await load("/api/admin/casino");
       if (!c) return null;
-      const start = h("input", { type: "number", min: 0, step: 1, value: c.settings.startingCredits, "aria-label": "Starting credits" });
-      return h("div", {},
-        h("fieldset", { class: "group" }, h("legend", {}, "This season"),
-          h("label", { class: "cp-setting" }, "Starting credits for new players: ", start, " chips"),
-          h("div", { class: "muted" }, `Given once, when someone first opens the casino. Default ${Number(c.defaults.startingCredits).toLocaleString()}. Changing it doesn't affect people who already have chips.`),
+      const n = (v) => Number(v).toLocaleString();
+      const day = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+      const { current, past } = c.seasons;
+      const start = h("input", { type: "number", min: 0, step: 1, value: c.settings.startingCredits, "aria-label": "Starting chips" });
+
+      let body;
+      if (current) {
+        body = h("fieldset", { class: "group" }, h("legend", {}, "Current season"),
+          h("table", { class: "cp-table" },
+            h("tr", {}, h("th", {}, "Name"), h("td", {}, current.name)),
+            h("tr", {}, h("th", {}, "Started"), h("td", {}, day(current.startedAt))),
+            h("tr", {}, h("th", {}, "Planned end"), h("td", {}, day(current.plannedEnd), current.plannedEnd < Date.now() ? " (passed: end it when you're ready)" : "")),
+            h("tr", {}, h("th", {}, "Started with"), h("td", {}, `${n(current.startingCredits)} chips each`))),
           h("div", { class: "im-row cp-left" },
-            h("button", { class: "btn primary", type: "button", onclick: () => act("/api/admin/casino/settings", { startingCredits: Math.trunc(Number(start.value)) }, "Saved.") }, "Save"),
-            h("button", { class: "btn", type: "button", onclick: () => act("/api/admin/casino/settings", { startingCredits: null }, "Back to the default.") }, "Use default"))),
-        h("fieldset", { class: "group" }, h("legend", {}, "The January season"),
-          h("p", {}, "Until the January season, chips here are test chips in the casino's own database, apart from the Discord casino's economy. The plan for the cutover is in docs/casino.md: test chips are not carried over, the casino switches its wallet to the real economy, and the game, seeds and logs carry on unchanged.")),
+            h("label", { class: "cp-setting" }, "Starting chips for players who join mid-season: ", start, " chips"),
+            h("button", { class: "btn primary", type: "button", onclick: () => act("/api/admin/casino/settings", { startingCredits: Math.trunc(Number(start.value)) }, "Saved.") }, "Save")),
+          h("div", { class: "im-row cp-left" },
+            h("button", { class: "btn", type: "button", onclick: () => {
+              if (!confirm(`End ${current.name} now?\n\nPlay stops for everyone, the final standings are saved, and the player with the most chips wins. Balances are reset when you start the next season.\n\nThis can't be undone.`)) return;
+              void act("/api/admin/casino/season/end", { confirm: true }, (r) => `${r.season.name} has ended. ${r.season.winnerName ? `Winner: ${r.season.winnerName} with ${n(r.season.winnerBalance)} chips.` : "No winner."}`);
+            } }, "End season…")),
+          h("div", { class: "muted" }, "To start a new season, end this one first."));
+      } else {
+        const now = new Date();
+        const year = now.getFullYear() + (now.getMonth() === 11 ? 1 : 0);
+        const name = h("input", { type: "text", maxlength: 60, value: `Season ${year}`, "aria-label": "Season name", style: "width:220px" });
+        const nextYear = new Date(now.getFullYear() + 1, now.getMonth(), now.getDate());
+        const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const end = h("input", { type: "date", value: iso(nextYear), min: iso(now), "aria-label": "Planned end", style: "width:150px" });
+        body = h("fieldset", { class: "group" }, h("legend", {}, "Start a new season"),
+          h("p", { class: "bad" }, "No season is running: play is paused."),
+          h("div", { class: "im-row cp-left" }, h("label", { class: "cp-setting" }, "Name: ", name)),
+          h("div", { class: "im-row cp-left" }, h("label", { class: "cp-setting" }, "Planned end: ", end), h("span", { class: "muted" }, "A calendar year by default. It doesn't end by itself.")),
+          h("div", { class: "im-row cp-left" }, h("label", { class: "cp-setting" }, "Starting chips: ", start, " each")),
+          h("div", { class: "im-row cp-left" },
+            h("button", { class: "btn primary", type: "button", onclick: () => {
+              const chips = Math.trunc(Number(start.value));
+              if (!end.value) return say("Pick the planned end date.", true);
+              if (!confirm(`Start ${name.value.trim()}?\n\nEvery player's chips will be set to ${n(chips)}. This wipes the balances left from the last season (its final standings stay saved).`)) return;
+              void act("/api/admin/casino/season/start", { name: name.value, plannedEnd: new Date(`${end.value}T00:00:00`).getTime(), startingCredits: chips }, (r) => `${r.name} has started. Everyone has ${n(r.startingCredits)} chips.`);
+            } }, "Start season…")));
+      }
+
+      const view = seasonView && past.find((s) => s.id === seasonView);
+      const standings = view ? await load(`/api/casino/season?id=${view.id}`) : null;
+      return h("div", {}, body,
+        h("fieldset", { class: "group" }, h("legend", {}, `Past seasons (${past.length})`),
+          past.length === 0 ? h("p", { class: "muted" }, "No season has ended yet.") : h("table", { class: "cp-table" },
+            h("tr", {}, ["Season", "Ran", "Winner", "Chips", ""].map((t) => h("th", {}, t))),
+            past.map((s) => h("tr", {}, h("td", {}, s.name), h("td", {}, `${day(s.startedAt)} – ${day(s.endedAt)}`), h("td", {}, s.winnerName ?? "—"),
+              h("td", {}, s.winnerBalance === null ? "—" : n(s.winnerBalance)),
+              h("td", {}, h("button", { class: "btn", type: "button", onclick: () => { seasonView = s.id; void render(); } }, "Standings"))))),
+          standings ? h("div", {}, h("h4", {}, `${view.name}: final standings`),
+            h("table", { class: "cp-table" }, h("tr", {}, ["#", "Player", "Chips", "XP"].map((t) => h("th", {}, t))),
+              standings.standings.map((r) => h("tr", {}, h("td", {}, String(r.rank)), h("td", {}, r.name), h("td", {}, n(r.balance)), h("td", {}, n(r.xp)))))) : null),
+        h("fieldset", { class: "group" }, h("legend", {}, "The January cutover"),
+          h("p", {}, "Chips in the test season are test chips, kept apart from the Discord casino's economy, and they are not carried over. Seasons here work like the bot's: whoever has the most chips at the end wins. The plan is in docs/casino.md.")),
       );
     },
 
