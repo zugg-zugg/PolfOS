@@ -72,6 +72,9 @@ function clockText(ms) {
   const hms = [Math.floor((s % 86400) / 3600), Math.floor((s % 3600) / 60), s % 60].map((x) => String(x).padStart(2, "0")).join(":");
   return d ? `${d}d ${hms}` : hms;
 }
+const whenText = (t) => new Date(t).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+/** 168 → "7 days", 24 → "24 hours". */
+const hoursText = (h) => (h % 24 === 0 && h >= 48 ? `${h / 24} days` : `${h} hour${h === 1 ? "" : "s"}`);
 const dateText = (t) => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 function svgEl(tag, attrs) {
@@ -82,6 +85,24 @@ function svgEl(tag, attrs) {
 
 function mini(title, ...children) {
   return h("div", { class: "mini" }, h("h4", {}, h("span", {}, title)), ...children);
+}
+
+// ---- season-end reminders on the desktop ----
+
+let noticeTimer = null;
+/** Asks every 5 minutes whether a season-end reminder is due, and shows it once as a balloon. */
+export function startSeasonNotices(os) {
+  clearInterval(noticeTimer);
+  const check = () => api("/api/casino/notices", {}).then((r) => {
+    if (!r.notice) return;
+    const left = r.notice.endsAt - Date.now();
+    os.balloon("Polfwack Casino: season ending soon", `${r.notice.name} ends in ${left > 2 * 86_400_000 ? `${Math.round(left / 86_400_000)} days` : `about ${Math.max(1, Math.round(left / 3_600_000))} hours`}. Whoever has the most chips wins!`);
+    sound.coins();
+  }, (error) => {
+    if (error.status === 401) clearInterval(noticeTimer);
+  });
+  noticeTimer = setInterval(check, 5 * 60_000);
+  setTimeout(check, 5_000);
 }
 
 // ================================================================ the lobby
@@ -163,7 +184,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
           : d.ready
             ? h("button", { class: "go", type: "button", style: "height:34px;padding:0 16px;font-size:15px", onclick: punch }, `Punch Day ${d.nextDay}!`)
             : h("div", {}, "Next punch in ", countdown(d.readyAt)),
-          d.keepBy ? h("div", { class: "small" }, "Punch within ", countdown(d.keepBy), " to keep your card") : null,
+          d.keepBy && data.season ? h("div", { class: "small" }, "Punch within ", countdown(d.keepBy), " to keep your card") : null,
           full ? h("div", { class: "small fullcard" }, `Full card bonus: +${pctBp(d.fullCard.bonusBp)} on every win for `, countdown(full)) : null),
         h("div", { class: "pnote" },
           `One punch every 24 hours. More than 25 hours between punches starts the card over. `,
@@ -190,7 +211,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
             h("div", { style: "font-size:11px;color:#dfe" }, `${me.vip.level} member${me.vip.bonusBp ? ` (+${pctBp(me.vip.bonusBp)} wins)` : ""}${me.booster ? " · Server Booster" : ""}`))),
       ),
       h("div", { class: "nav", role: "tablist" },
-        [["lobby", "Lobby"], ["games", "Games"], ["leaderboard", "Leaderboard"], ["bets", "My Bets"], ["fair", "Provably Fair"], ["help", "Help"]].map(([id, label]) =>
+        [["lobby", "Lobby"], ["games", "Games"], ["seasons", "Seasons"], ["leaderboard", "Leaderboard"], ["bets", "My Bets"], ["fair", "Provably Fair"], ["help", "Help"]].map(([id, label]) =>
           h("button", { type: "button", class: tab === id ? "on" : "", onclick: () => {
             if (id === "bets") return go("casino-history");
             if (id === "fair") return go("casino-fair");
@@ -200,7 +221,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
             if (id === "games") view.querySelector(".tiles")?.scrollIntoView({ behavior: "smooth" });
           } }, label))),
       h("div", { class: "ticker", "aria-hidden": "true" }, h("span", {},
-        `★ WELCOME TO POLFWACK CASINO, ${me.name.toUpperCase()} ★ ${data.theme === "christmas" ? "HAPPY HOLIDAYS! ★ " : ""}${data.season ? `${data.season.name.toUpperCase()} RUNS UNTIL ${dateText(data.season.plannedEnd).toUpperCase()}` : "THE SEASON IS OVER: THE NEXT ONE STARTS SOON"} ★ NEW GAME: PLINKKO — UP TO 310× ★ EVERY DROP IS PROVABLY FAIR ★ PUNCH YOUR DAILY CARD FOR FREE CHIPS ★ ${num(data.visits)} VISITS AND COUNTING ★`)),
+        `★ WELCOME TO POLFWACK CASINO, ${me.name.toUpperCase()} ★ ${data.theme === "christmas" ? "HAPPY HOLIDAYS! ★ " : ""}${data.season ? `${data.season.name.toUpperCase()} ENDS ${whenText(data.season.endsAt).toUpperCase()}: MOST CHIPS WINS` : "THE SEASON IS OVER: THE NEXT ONE STARTS SOON"} ★ NEW GAME: PLINKKO — UP TO 310× ★ EVERY DROP IS PROVABLY FAIR ★ PUNCH YOUR DAILY CARD FOR FREE CHIPS ★ ${num(data.visits)} VISITS AND COUNTING ★`)),
     ];
   }
 
@@ -209,7 +230,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
     const segs = me.vip.next ? Math.round((me.vip.xp / me.vip.next.xp) * 16) : 16;
     return h("div", { class: "tp" },
       h("div", { class: "tps" }, h("h5", {}, "Casino Tasks"), h("ul", {},
-        h("li", {}, me.daily.ready && data.season ? h("button", { class: "link", type: "button", onclick: punch }, "Punch my daily card") : h("span", { style: "color:#555" }, "Next punch in ", countdown(me.daily.readyAt))),
+        h("li", {}, !data.season ? h("span", { style: "color:#555" }, "Punching is paused between seasons") : me.daily.ready ? h("button", { class: "link", type: "button", onclick: punch }, "Punch my daily card") : h("span", { style: "color:#555" }, "Next punch in ", countdown(me.daily.readyAt))),
         h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("casino-history") }, "View my bet history")),
         h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("casino-fair") }, "Verify a drop")),
         h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("casino-fair") }, "Change my client seed")),
@@ -277,7 +298,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
           h("td", {}, "Plinkko"), h("td", { class: "n won", title: exact(w.multiplierBp) }, num(w.payout)))));
   }
 
-  /** Past seasons, loaded when the Leaderboard tab opens. */
+  /** Past seasons, loaded when the Seasons tab opens. */
   let past = null;
   let pastPick = null;
   async function loadPast(id) {
@@ -288,54 +309,97 @@ export function createCasinoLobby({ os, onSignedOut }) {
     } catch (error) {
       if (error.status === 401) return onSignedOut();
     }
-    if (!closed && tab === "leaderboard") render();
+    if (!closed && tab === "seasons") render();
   }
 
-  function standingsTable(rows, nameKey = "name") {
+  function standingsTable(rows) {
     return rows.length === 0
       ? h("p", { style: "padding:8px;margin:0" }, "No players yet.")
       : h("table", { class: "kit" }, h("tr", {}, h("th", {}, "#"), h("th", {}, "Player"), h("th", { class: "n" }, "Chips")),
-        rows.map((r, i) => h("tr", {}, h("td", {}, r.rank === 1 || (!r.rank && i === 0) ? "🏆" : String(r.rank ?? i + 1)),
-          h("td", {}, h("span", { style: "color:var(--link)" }, r[nameKey])), h("td", { class: "n" }, num(r.balance)))));
+        rows.map((r, i) => h("tr", {}, h("td", {}, (r.rank ?? i + 1) === 1 ? "🏆" : String(r.rank ?? i + 1)),
+          h("td", {}, h("span", { style: "color:var(--link)" }, r.name)), h("td", { class: "n" }, num(r.balance)))));
+  }
+
+  /** The red banner when a season-end reminder has been reached. */
+  function reminderBanner() {
+    const r = data.reminder;
+    if (!r) return null;
+    return h("div", { class: "sbanner", role: "status" },
+      "⚠ Only ", countdown(r.endsAt), ` left in ${r.name}! Whoever has the most chips at the end wins. ⚠`);
+  }
+
+  /** The season countdown on the home page. */
+  function seasonClock() {
+    const s = data.season;
+    const n = data.nextSeason;
+    if (s) {
+      return h("div", { class: "mini sclock", style: "margin-bottom:12px" },
+        h("h4", {}, h("span", {}, s.name), h("button", { class: "link", type: "button", style: "color:#fff", onclick: () => { tab = "seasons"; render(); } }, "Standings »")),
+        h("div", { class: "row2" }, h("span", {}, "Season ends in"), h("span", { class: "led" }, countdown(s.endsAt)),
+          h("span", { class: "small" }, `${whenText(s.endsAt)} · most chips wins`)));
+    }
+    const l = data.lastSeason;
+    return h("div", { class: "mini sclock", style: "margin-bottom:12px" },
+      h("h4", {}, h("span", {}, "The season is over!")),
+      h("div", { style: "padding:10px 12px;font-size:13px;text-align:center" },
+        l?.winnerName ? ["🏆 ", h("b", {}, l.winnerName), ` won ${l.name} with `, h("b", {}, num(l.winnerBalance)), " chips! 🏆", h("br")] : null,
+        n ? ["Play is paused. ", h("b", {}, n.name), " starts in ", h("span", { class: "led", style: "font-size:16px" }, countdown(n.startsAt)), h("br"),
+          `Everyone starts it even, with ${num(n.startingCredits)} chips.`]
+          : "Play is paused until the next season starts. Everyone's chips reset to the same amount then.",
+        h("br"), h("button", { class: "link", type: "button", onclick: () => { tab = "seasons"; render(); } }, "See the final standings")));
   }
 
   function leaderboard() {
-    const select = past && past.length
-      ? h("select", { "aria-label": "Past season", onchange: (e) => void loadPast(Number(e.target.value)) },
-        past.map((s) => h("option", { value: s.id, selected: pastPick?.season.id === s.id }, `${s.name} (ended ${dateText(s.endedAt)})`)))
-      : null;
     return [
       mini(data.season ? `${data.season.name}: richest players` : "Season over: final chips", standingsTable(data.richest)),
       h("div", { style: "margin-top:12px" }, mini("Biggest wins today", winners(20))),
-      h("div", { style: "margin-top:12px" }, mini("Past seasons",
-        h("div", { style: "padding:8px" }, !past ? "Loading…" : past.length === 0 ? "No season has finished yet." : [
-          h("div", { style: "margin-bottom:6px" }, "Season: ", select),
-          pastPick ? h("div", { style: "margin-bottom:6px" }, pastPick.season.winnerName
-            ? ["Winner: ", h("b", {}, pastPick.season.winnerName), ` with ${num(pastPick.season.winnerBalance)} chips. `]
-            : "No winner. ", `${dateText(pastPick.season.startedAt)} – ${dateText(pastPick.season.endedAt)}.`) : null,
-          pastPick ? standingsTable(pastPick.standings.slice(0, 50)) : null]))),
     ];
   }
 
-  function seasonOver() {
-    const l = data.lastSeason;
-    return h("div", { class: "mini", style: "margin-bottom:12px" },
-      h("h4", {}, h("span", {}, "The season is over!")),
-      h("div", { style: "padding:12px;font-size:13px;text-align:center" },
-        l?.winnerName ? ["🏆 ", h("b", {}, l.winnerName), ` won ${l.name} with `, h("b", {}, num(l.winnerBalance)), " chips! 🏆", h("br")] : null,
-        "Play is paused until the next season starts. Everyone's chips reset to the starting amount then.", h("br"),
-        h("button", { class: "link", type: "button", onclick: () => { tab = "leaderboard"; render(); } }, "See the final standings")));
+  /** The Seasons page: this season, time left, standings, the next one, past winners, and the rules. */
+  function seasonsPage() {
+    const s = data.season;
+    const n = data.nextSeason;
+    const select = past && past.length
+      ? h("select", { "aria-label": "Past season", onchange: (e) => void loadPast(Number(e.target.value)) },
+        past.map((p) => h("option", { value: p.id, selected: pastPick?.season.id === p.id }, `${p.name} (ended ${dateText(p.endedAt)})`)))
+      : null;
+    return [
+      mini(s ? s.name : "Between seasons", h("div", { style: "padding:10px 12px;font-size:12px;line-height:1.7" },
+        s ? [
+          h("div", {}, "Time left: ", h("span", { class: "led", style: "font-size:18px" }, countdown(s.endsAt))),
+          `Started ${whenText(s.startsAt)} · ends ${whenText(s.endsAt)}`, h("br"),
+          `Everyone started with ${num(s.startingCredits)} chips.`]
+          : ["Play is paused until the next season starts.", h("br")],
+        n ? [h("br"), h("b", {}, `Next: ${n.name}`), ` starts in `, countdown(n.startsAt), ` (${whenText(n.startsAt)}, until ${whenText(n.endsAt)}), with ${num(n.startingCredits)} chips each.`] : null)),
+      h("div", { style: "margin-top:12px" }, mini(s ? "Standings right now" : "Final chips", standingsTable(data.richest))),
+      h("div", { style: "margin-top:12px" }, mini("Past seasons and winners",
+        h("div", { style: "padding:8px" }, !past ? "Loading…" : past.length === 0 ? "No season has finished yet." : [
+          h("table", { class: "kit", style: "margin-bottom:8px" }, h("tr", {}, h("th", {}, "Season"), h("th", {}, "Winner"), h("th", { class: "n" }, "Chips")),
+            past.map((p) => h("tr", {}, h("td", {}, p.name), h("td", {}, p.winnerName ? ["🏆 ", p.winnerName] : "—"), h("td", { class: "n" }, p.winnerBalance === null ? "—" : num(p.winnerBalance))))),
+          h("div", { style: "margin-bottom:6px" }, "Final standings for: ", select),
+          pastPick ? h("div", { style: "margin-bottom:6px" }, `${dateText(pastPick.season.startsAt)} – ${dateText(pastPick.season.endedAt)}.`) : null,
+          pastPick ? standingsTable(pastPick.standings.slice(0, 50)) : null]))),
+      h("div", { style: "margin-top:12px" }, mini("Season rules", h("div", { style: "padding:10px 14px;font-size:12px;line-height:1.5" }, h("ul", { style: "margin:0;padding-left:18px" },
+        h("li", {}, "Whoever has the most chips when the season ends wins. Ties go to the most XP."),
+        h("li", {}, "Everyone starts a season even, with the same chips. Players who join mid-season get the same."),
+        h("li", {}, "When a new season starts, chips, punch cards and full-card bonuses reset. XP, and so your VIP level, carries over."),
+        h("li", {}, "Between seasons, play and punches are paused."),
+        h("li", {}, `You'll get a warning ${data.reminderHours.map(hoursText).join(", ")} before the end.`),
+        h("li", {}, "Chips are play money with no cash value."))))),
+    ];
   }
 
   function body() {
-    if (tab === "leaderboard") {
+    if (tab === "leaderboard") return leaderboard();
+    if (tab === "seasons") {
       if (!past) void loadPast();
-      return leaderboard();
+      return seasonsPage();
     }
     if (tab === "help") {
       const d = data.me.daily;
       return mini("Help", h("div", { class: "help" },
-        h("h3", {}, "Chips and seasons"), "Chips are play money with no cash value. A season usually runs a calendar year. Everyone starts it with the same chips; whoever has the most when it ends wins. Then the next season starts and everyone's chips reset.",
+        h("h3", {}, "Chips and seasons"), "Chips are play money with no cash value. Everyone starts a season with the same chips; whoever has the most when it ends wins. Then the next season starts and everyone's chips reset (XP and VIP levels carry over). See the Seasons tab.",
         h("h3", {}, "Daily punch card"), `Punch your card once every 24 hours. Each day in a row pays more: ${d.rewards.map((r, i) => `day ${i + 1} ${num(r)}`).join(", ")}. `,
         `More than 25 hours between punches starts the card over at day 1. ${d.surprise.chanceBp ? `There's a ${pctBp(d.surprise.chanceBp)} chance of a surprise bonus of ${num(d.surprise.min)}–${num(d.surprise.max)}. ` : ""}`,
         `Finish all 7 days and you get +${pctBp(d.fullCard.bonusBp)} on every casino win for ${d.fullCard.hours} hours. Server Boosters get extra chips and double XP on every punch.`,
@@ -345,12 +409,13 @@ export function createCasinoLobby({ os, onSignedOut }) {
         h("h3", {}, "Plinkko"), "Pick a bet, a risk level and 8 to 16 rows, then drop the ball. Each peg sends it left or right with even odds, and the slot it lands in pays that multiple of your bet. Edge slots pay most and are hit least. The house keeps about 1 % over many drops.",
         h("h3", {}, "Provably fair"), "Before you play you see a fingerprint (hash) of the casino's secret seed. You can set your own seed too. When you change seeds the old secret is revealed, and anyone can recompute every drop made with it in the Provably Fair window."));
     }
-    return [data.season ? null : seasonOver(), punchCard(), feature(), room()];
+    return [seasonClock(), punchCard(), feature(), room()];
   }
 
   function render() {
     if (!data?.me) return;
     fill(view, header(),
+      reminderBanner(),
       h("div", { class: "cols" }, taskPane(), h("div", {}, body(),
         h("div", { class: "uc" }, h("span", {}, "⚠ This site is ALWAYS under construction! New games added every month. ⚠"))), side()),
       h("div", { class: "foot" }, "© 2003–2026 Polfwack Casino. All chips are play money and have no cash value. For entertainment only."));

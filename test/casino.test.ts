@@ -171,15 +171,21 @@ const player = (id: string, extra: Partial<{ booster: boolean; nitro: boolean }>
   userId: id, name: `Player ${id}`, avatar: null, nitro: false, booster: false, ...extra,
 });
 
-test("new players start the season with the starting credits, once", () => {
+/** Swaps the Test Season for one where everyone starts with `chips`. */
+function evenSeason(c: Casino, chips: number) {
+  c.endSeason(ADMIN);
+  c.createSeason(ADMIN, { name: "Even", endsAt: Date.UTC(2100, 0, 1), startingCredits: chips });
+}
+
+test("new players start the season with the season's starting chips, once", () => {
   const { casino: c, store } = casino();
-  c.setSetting(ADMIN, "startingCredits", 5000);
+  c.enter(player("q"));
+  assert.equal(c.balance("q"), 20_000, "the default is 20,000");
+  evenSeason(c, 5000);
   c.enter(player("p"));
   c.enter(player("p"));
   assert.equal(c.balance("p"), 5000);
-  c.setSetting(ADMIN, "startingCredits", null);
-  c.enter(player("q"));
-  assert.equal(c.balance("q"), 20_000, "the default is 20,000");
+  assert.equal(c.settings().startingCredits, 5000, "the next season's form starts from the last amount");
   assert.deepEqual(store.books().mismatched, []);
   assert.throws(() => c.setSetting(ADMIN, "startingCredits", -1), (e: CasinoError) => e.status === 400);
 });
@@ -188,7 +194,7 @@ const H = 3600_000;
 
 test("the punch card: once per 24 hours, days pay more, over 25 hours restarts it, and day 7 gives +15 % for 24 hours", () => {
   const { casino: c, now, store, draws } = casino({ t: Date.UTC(2026, 11, 12, 10) });
-  c.setSetting(ADMIN, "startingCredits", 0);
+  evenSeason(c, 0);
   c.enter(player("p"));
   const first = c.punch("p");
   assert.deepEqual([first.day, first.reward, first.surprise, first.total, first.xp, first.balance], [1, 2000, 0, 2000, 100, 2000]);
@@ -235,7 +241,7 @@ test("the punch card: once per 24 hours, days pay more, over 25 hours restarts i
 
 test("Server Boosters get the booster bonus and double XP on each punch, and admins can change every amount", () => {
   const { casino: c } = casino();
-  c.setSetting(ADMIN, "startingCredits", 0);
+  evenSeason(c, 0);
   c.enter(player("b", { booster: true }));
   c.setSettings(ADMIN, { punchDay1: 500, boosterBonus: 250, punchXp: 40 });
   const r = c.punch("b");
@@ -290,21 +296,25 @@ test("VIP levels pay a flat bonus on winnings as their own line, and drops still
   check(0, 50);
 });
 
-test("seasons: ending one records the standings and the winner and stops play; the next one resets everyone's chips", () => {
+test("seasons: stopping one early saves the standings and the winner and pauses play; the next start resets all but XP", () => {
   const { casino: c, store, now } = casino({ t: Date.UTC(2026, 11, 12) });
   const test = c.season()!;
-  assert.equal(test.name, "Test Season");
-  assert.equal(test.plannedEnd, Date.UTC(2026, 11, 31, 23, 59, 59), "the end of the year");
+  assert.deepEqual([test.name, test.state, test.endsAt], ["Test Season", "active", Date.UTC(2026, 11, 31, 23, 59, 59)]);
   c.enter(player("p"));
   c.enter(player("q"));
   c.grant(ADMIN, "p", 5000, "test");
   c.grant(ADMIN, "stray", 70, "not a player");
-  assert.throws(() => c.startSeason(ADMIN, { name: "Too soon" }), (e: CasinoError) => e.status === 409, "one season at a time");
+  c.punch("p"); // +2,000 chips, +100 XP, day 1 of the card
+  store.punch("p", now.t, 7, 0, now.t + 24 * H); // and a full-card bonus running
+  now.t += 1000;
+  c.playPlinkko("p", { amount: 1, rows: 8, risk: "low" });
+  const pBefore = c.balance("p");
+  assert.throws(() => c.createSeason(ADMIN, { name: "Too soon", endsAt: now.t + 30 * 24 * H }), (e: CasinoError) => e.status === 409, "one season at a time");
 
   now.t += H;
   const ended = c.endSeason(ADMIN);
-  assert.deepEqual([ended.season.winnerName, ended.season.winnerBalance], ["Player p", 25_000]);
-  assert.deepEqual(ended.standings.map((s) => [s.rank, s.userId, s.balance]), [[1, "p", 25_000], [2, "q", 20_000]]);
+  assert.deepEqual([ended.season.winnerName, ended.season.winnerBalance, ended.season.endReason], ["Player p", pBefore, "admin"]);
+  assert.deepEqual(ended.standings.map((s) => [s.rank, s.userId]), [[1, "p"], [2, "q"]]);
   assert.equal(c.season(), null);
   assert.throws(() => c.playPlinkko("p", { amount: 1, rows: 8, risk: "low" }), (e: CasinoError) => e.status === 409);
   assert.throws(() => c.punch("p"), (e: CasinoError) => e.status === 409);
@@ -312,29 +322,117 @@ test("seasons: ending one records the standings and the winner and stops play; t
   c.enter(player("r"));
   assert.equal(c.balance("r"), 0, "no starting chips between seasons");
   assert.equal(c.lobby("p").lastSeason!.winnerName, "Player p");
+  assert.equal(c.bets("p", 50).length, 1, "between seasons, history shows the last season");
 
   now.t += H;
-  assert.throws(() => c.startSeason(ADMIN, { name: "  " }), (e: CasinoError) => e.status === 400);
-  assert.throws(() => c.startSeason(ADMIN, { name: "Past", plannedEnd: now.t - 1 }), (e: CasinoError) => e.status === 400);
-  const next = c.startSeason(ADMIN, { name: "Season 2027", startingCredits: 1000 });
-  assert.equal(next.plannedEnd, Date.UTC(2027, 11, 12, 0), "a calendar year by default");
-  assert.deepEqual(["p", "q", "r", "stray"].map((id) => c.balance(id)), [1000, 1000, 1000, 0]);
-  assert.equal(c.settings().startingCredits, 1000);
+  assert.throws(() => c.createSeason(ADMIN, { name: "  ", endsAt: now.t + H }), (e: CasinoError) => e.status === 400);
+  assert.throws(() => c.createSeason(ADMIN, { name: "Past", endsAt: now.t - 1 }), (e: CasinoError) => e.status === 400);
+  const next = c.createSeason(ADMIN, { name: "January", endsAt: Date.UTC(2027, 0, 31), startingCredits: 1000 });
+  assert.equal(next.state, "active");
+  assert.deepEqual(["p", "q", "r", "stray"].map((id) => c.balance(id)), [1000, 1000, 1000, 0], "everyone starts even");
+  const me = c.lobby("p").me!;
+  assert.equal(me.vip.xp, 100, "XP carries over, and so does the VIP level");
+  assert.deepEqual([me.daily.day, me.daily.ready, me.daily.fullCard.until], [0, true, null], "the punch card and the full-card bonus reset");
+  assert.equal(c.bets("p", 50).length, 0, "history shows this season only");
+  assert.equal(c.lobby("p").me!.dropsToday, 0);
   c.enter(player("s"));
-  assert.equal(c.balance("s"), 1000);
-  c.playPlinkko("p", { amount: 1, rows: 8, risk: "low" });
+  assert.equal(c.balance("s"), 1000, "players who join mid-season get the starting chips");
+  assert.equal(c.punch("p").day, 1);
 
-  // Past seasons stay viewable.
-  const { past } = c.seasons();
-  assert.deepEqual(past.map((s) => s.name), ["Test Season"]);
+  assert.deepEqual(c.seasons().past.map((s) => s.name), ["Test Season"]);
   assert.deepEqual(c.standings(test.id).standings.map((s) => s.userId), ["p", "q"]);
   assert.throws(() => c.standings(next.id), (e: CasinoError) => e.status === 404, "the running season has no final standings yet");
-  const books = store.books();
-  assert.deepEqual(books.mismatched, []);
-  const types = store.events(0, 200).map((e) => e.type);
-  assert.deepEqual(types.filter((t) => t.startsWith("season.")), ["season.start", "season.end", "season.start"]);
-  const reset = store.events(0, 200).filter((e) => e.type === "season.start").at(-1)!;
-  assert.deepEqual([reset.userId, reset.data.accountsReset, reset.data.chipsCleared], [ADMIN, 4, 25_000 + 20_000 + 70]);
+  assert.deepEqual(store.books().mismatched, []);
+  const seasonEvents = store.events(0, 300).filter((e) => e.type.startsWith("season."));
+  assert.deepEqual(seasonEvents.map((e) => e.type), ["season.start", "season.end", "season.create", "season.start"]);
+  assert.deepEqual([seasonEvents[3]!.userId, seasonEvents[3]!.data.accountsReset], [ADMIN, 4]);
+});
+
+test("seasons end by themselves at their end time, and a scheduled one starts by itself with the reset", () => {
+  const { casino: c, store, now } = casino({ t: Date.UTC(2026, 11, 30) });
+  c.enter(player("p"));
+  const endOfYear = Date.UTC(2026, 11, 31, 23, 59, 59);
+  assert.throws(() => c.createSeason(ADMIN, { name: "Overlaps", startsAt: Date.UTC(2026, 11, 31), endsAt: Date.UTC(2027, 1, 1) }), (e: CasinoError) => e.status === 400);
+  const jan = c.createSeason(ADMIN, { name: "January", startsAt: Date.UTC(2027, 0, 1), endsAt: Date.UTC(2027, 1, 1), startingCredits: 500 });
+  assert.equal(jan.state, "scheduled");
+  assert.throws(() => c.createSeason(ADMIN, { name: "Another", startsAt: Date.UTC(2027, 1, 1), endsAt: Date.UTC(2027, 2, 1) }), (e: CasinoError) => e.status === 409, "one waiting at a time");
+  assert.equal(c.seasons().next!.name, "January");
+  assert.equal(c.lobby("p").nextSeason!.startsAt, Date.UTC(2027, 0, 1));
+
+  now.t = endOfYear - 1;
+  c.tick();
+  assert.equal(c.season()!.name, "Test Season", "still running one second before the end");
+  now.t = endOfYear + 500;
+  c.tick();
+  assert.equal(c.season(), null, "ended at its end time");
+  const test = c.seasons().past[0]!;
+  assert.deepEqual([test.endedAt, test.endReason, test.winnerName], [endOfYear, "time", "Player p"]);
+  assert.throws(() => c.playPlinkko("p", { amount: 1, rows: 8, risk: "low" }), (e: CasinoError) => e.status === 409, "paused until January starts");
+  assert.equal(c.balance("p"), 20_000, "balances stay as they were until the reset");
+
+  now.t = Date.UTC(2027, 0, 1) + 10;
+  const lobby = c.lobby("p"); // anything that touches the casino moves seasons on
+  assert.deepEqual([lobby.season!.name, lobby.me!.balance, lobby.nextSeason], ["January", 500, null]);
+  assert.equal(c.seasons().current!.startedBy, null, "started by the schedule");
+
+  // Changing the end of the running season, then stopping it on time.
+  c.editSeason(ADMIN, jan.id, { name: "January 2027", endsAt: Date.UTC(2027, 1, 2) });
+  now.t = Date.UTC(2027, 1, 1, 12);
+  c.tick();
+  assert.equal(c.season()!.name, "January 2027", "the new end time counts");
+  now.t = Date.UTC(2027, 1, 2);
+  c.tick();
+  assert.equal(c.season(), null);
+  assert.deepEqual(c.seasons().past.map((s) => [s.name, s.endReason]), [["January 2027", "time"], ["Test Season", "time"]]);
+
+  // A waiting season can be started now, or cancelled.
+  assert.throws(() => c.startNow(ADMIN), (e: CasinoError) => e.status === 404);
+  c.createSeason(ADMIN, { name: "March", startsAt: Date.UTC(2027, 2, 1), endsAt: Date.UTC(2027, 3, 1) });
+  c.cancelScheduled(ADMIN);
+  assert.equal(c.seasons().next, null);
+  c.createSeason(ADMIN, { name: "February", startsAt: Date.UTC(2027, 2, 1), endsAt: Date.UTC(2027, 3, 1), startingCredits: 700 });
+  assert.equal(c.startNow(ADMIN).state, "active");
+  assert.equal(c.balance("p"), 700);
+  const types = store.events(0, 300).map((e) => e.type).filter((t) => t.startsWith("season."));
+  assert.deepEqual(types, ["season.start", "season.create", "season.end", "season.start", "season.edit", "season.end", "season.create", "season.cancel", "season.create", "season.start"]);
+});
+
+test("season-end reminders: 7 days, 24 hours and 12 hours by default, each shown once per player", () => {
+  const { casino: c, store, now } = casino({ t: Date.UTC(2027, 0, 1) });
+  c.endSeason(ADMIN);
+  const end = Date.UTC(2027, 1, 1);
+  c.createSeason(ADMIN, { name: "January", endsAt: end });
+  c.enter(player("p"));
+  c.enter(player("q"));
+  const at = (left: number) => (now.t = end - left);
+  at(8 * 24 * H);
+  assert.deepEqual(c.seasonNotice("p"), { banner: null, notice: null });
+  assert.equal(c.lobby("p").reminder, null);
+  at(7 * 24 * H);
+  assert.equal(c.seasonNotice("p").notice!.hours, 168);
+  assert.equal(c.seasonNotice("p").notice, null, "once");
+  assert.equal(c.seasonNotice("p").banner!.hours, 168, "the banner stays up");
+  assert.equal(c.lobby("p").reminder!.hours, 168);
+  at(20 * H);
+  assert.equal(c.seasonNotice("p").notice!.hours, 24);
+  at(10 * H);
+  assert.equal(c.seasonNotice("q").notice!.hours, 12, "someone who missed the earlier ones gets only the nearest");
+  assert.equal(c.seasonNotice("q").notice, null);
+  assert.equal(c.seasonNotice("p").notice!.hours, 12);
+  assert.equal(c.seasonNotice("stranger").notice, null, "only casino players");
+
+  c.setReminderHours(ADMIN, [2, 48]);
+  assert.deepEqual(c.reminderHours(), [48, 2]);
+  assert.throws(() => c.setReminderHours(ADMIN, [0]), (e: CasinoError) => e.status === 400);
+  at(H);
+  assert.equal(c.seasonNotice("p").notice!.hours, 2);
+  c.setReminderHours(ADMIN, null);
+  assert.deepEqual(c.reminderHours(), [168, 24, 12]);
+  now.t = end;
+  assert.equal(c.seasonNotice("p").banner, null, "the season has ended");
+  const reminders = store.events(0, 300).filter((e) => e.type === "season.reminder");
+  assert.deepEqual(reminders.map((e) => [e.userId, e.data.hours]), [["p", 168], ["p", 24], ["q", 12], ["p", 12], ["p", 2]]);
+  assert.deepEqual(reminders[2]!.data.covers, [168, 24, 12]);
 });
 
 test("the casino theme is picked by admins, for everyone", () => {

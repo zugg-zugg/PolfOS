@@ -13,8 +13,10 @@ const Bodies = {
   grant: z.object({ userId: z.string().regex(/^\d{5,25}$/), amount: z.int(), reason: z.string().trim().min(1).max(200) }),
   settings: z.record(z.string(), z.int().nullable()),
   theme: z.object({ theme: z.string() }),
-  seasonStart: z.object({ name: z.string().max(200), plannedEnd: z.int().optional(), startingCredits: z.int().optional() }),
-  seasonEnd: z.object({ confirm: z.literal(true) }),
+  /** startsAt null = start now (with the season reset). Changing a season needs its id. */
+  season: z.object({ id: z.int().optional(), name: z.string().max(200), startsAt: z.int().nullable().optional(), endsAt: z.int(), startingCredits: z.int().optional() }),
+  confirm: z.object({ confirm: z.literal(true) }),
+  reminders: z.object({ hours: z.array(z.int()).max(20).nullable() }),
 };
 
 /** Turns the casino's refusals into HTTP errors. */
@@ -56,6 +58,8 @@ export function casinoRoutes(o: { casino: Casino; store: Store; now: () => numbe
 
     /** Past seasons and their final standings. */
     "GET /api/casino/seasons": () => casino.seasons(),
+    /** The desktop asks every few minutes: a season-end reminder to show once, and the banner. */
+    "POST /api/casino/notices": ({ viewer }) => casino.seasonNotice(viewer.userId),
     "GET /api/casino/season": ({ url }) => casino.standings(Number(url.searchParams.get("id"))),
 
     "GET /api/casino/plinkko": ({ viewer }) => ({
@@ -114,19 +118,49 @@ export function casinoRoutes(o: { casino: Casino; store: Store; now: () => numbe
       return { theme };
     },
 
-    "POST /api/admin/casino/season/start": async ({ req, viewer }) => {
-      const input = parse(Bodies.seasonStart, await readJson(req));
-      const season = casino.startSeason(viewer.userId, input);
-      o.store.logAdmin(viewer.userId, viewer.name, "casino season start", JSON.stringify({ id: season.id, name: season.name, plannedEnd: season.plannedEnd, startingCredits: season.startingCredits }), o.now());
+    /**
+     * Creates a season, or changes one (with an id). Creating one that starts now
+     * runs the season reset, so it needs { confirm: true } too.
+     */
+    "POST /api/admin/casino/season": async ({ req, viewer }) => {
+      const body = (await readJson(req)) as Record<string, unknown> | null;
+      const { id, ...input } = parse(Bodies.season, body);
+      const startsNow = id === undefined && (input.startsAt == null || input.startsAt <= o.now());
+      if (startsNow && body?.confirm !== true) throw new HttpError(400, "Starting a season resets everyone's chips: confirm it first.");
+      const season = id === undefined ? casino.createSeason(viewer.userId, input) : casino.editSeason(viewer.userId, id, input);
+      const action = id === undefined ? (season.state === "active" ? "casino season start" : "casino season schedule") : "casino season change";
+      o.store.logAdmin(viewer.userId, viewer.name, action, JSON.stringify({ id: season.id, name: season.name, startsAt: season.startsAt, endsAt: season.endsAt, startingCredits: season.startingCredits }), o.now());
       return season;
     },
 
-    /** Needs { confirm: true }: it stops play and records the final standings. */
+    /** Starts the waiting season now, with the season reset. */
+    "POST /api/admin/casino/season/start-now": async ({ req, viewer }) => {
+      parse(Bodies.confirm, await readJson(req));
+      const season = casino.startNow(viewer.userId);
+      o.store.logAdmin(viewer.userId, viewer.name, "casino season start", JSON.stringify({ id: season.id, name: season.name }), o.now());
+      return season;
+    },
+
+    "POST /api/admin/casino/season/cancel": async ({ viewer }) => {
+      casino.cancelScheduled(viewer.userId);
+      o.store.logAdmin(viewer.userId, viewer.name, "casino season cancel", "", o.now());
+      return {};
+    },
+
+    /** Stops the season early. Needs { confirm: true }: it stops play and records the final standings. */
     "POST /api/admin/casino/season/end": async ({ req, viewer }) => {
-      parse(Bodies.seasonEnd, await readJson(req));
+      parse(Bodies.confirm, await readJson(req));
       const r = casino.endSeason(viewer.userId);
       o.store.logAdmin(viewer.userId, viewer.name, "casino season end", JSON.stringify({ id: r.season.id, name: r.season.name, winner: r.season.winnerName, balance: r.season.winnerBalance }), o.now());
       return r;
+    },
+
+    /** Season-end reminders, in hours before the end. null = the defaults. */
+    "POST /api/admin/casino/reminders": async ({ req, viewer }) => {
+      const { hours } = parse(Bodies.reminders, await readJson(req));
+      const next = casino.setReminderHours(viewer.userId, hours);
+      o.store.logAdmin(viewer.userId, viewer.name, "casino reminders", JSON.stringify(next), o.now());
+      return { hours: next };
     },
 
     "POST /api/admin/casino/grant": async ({ req, viewer }) => {

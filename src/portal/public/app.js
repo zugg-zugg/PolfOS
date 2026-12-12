@@ -12,7 +12,7 @@ import { createAbout, createHelp } from "./help.js";
 import { api, ApiError, fill, h, isPhone, reducedMotion } from "./lib.js";
 import { startMessenger } from "./messenger.js";
 import { createAdmin } from "./admin.js";
-import { createCasinoLobby, createFairness, createHistory, createPlinkko } from "./casino.js";
+import { createCasinoLobby, createFairness, createHistory, createPlinkko, startSeasonNotices } from "./casino.js";
 import { Snow } from "./snow.js";
 import * as sound from "./sounds.js";
 import { createTv } from "./tv.js";
@@ -366,6 +366,7 @@ function showDesktop(user) {
     imButton.title = n ? `Instant Messenger: ${n} unread` : "Instant Messenger";
   });
   applyTheme();
+  startSeasonNotices(os);
   document.addEventListener("pointerdown", closeStartOutside);
   document.addEventListener("keydown", onKey);
 

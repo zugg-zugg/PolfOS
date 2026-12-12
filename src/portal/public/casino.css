@@ -188,3 +188,12 @@ body[data-casino-theme="christmas"] .pc .board {
   background:
     radial-gradient(circle at 30% 20%, #fff8 0 1px, transparent 2px) 0 0 / 38px 38px,
     radial-gradient(ellipse at 50% 35%, #145a32, #072b17 70%); }
+
+/* ---- seasons ---- */
+.pc .sbanner { margin-top: 10px; padding: 8px 12px; text-align: center; color: #fff; font: bold 14px Tahoma; background: var(--red); border: 2px solid var(--gold);
+  animation: pc-flash 1s steps(2) infinite; }
+@keyframes pc-flash { 50% { background: #8a0000; } }
+@media (prefers-reduced-motion: reduce) { .pc .sbanner { animation: none; } }
+.pc .sclock .row2 { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 10px; font: bold 13px Tahoma; flex-wrap: wrap; }
+.pc .sclock .row2 .led { font-size: 22px; }
+.pc .sclock .small { font-weight: normal; font-size: 11px; color: #444; }

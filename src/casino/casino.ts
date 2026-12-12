@@ -20,6 +20,8 @@ const VISIT_GAP_MS = 30 * 60_000;
 export const PUNCH_GAP_MS = 24 * HOUR_MS;
 export const PUNCH_RESET_MS = 25 * HOUR_MS;
 export const CARD_DAYS = 7;
+/** Season-end reminders: 7 days, 24 hours and 12 hours before the end. */
+export const DEFAULT_REMINDER_HOURS = [7 * 24, 24, 12];
 
 /** Settings admins change in the Control Panel, with their defaults. */
 export const CASINO_SETTINGS = {
@@ -118,15 +120,12 @@ export class Casino {
     this.#log = o.log.child({ component: "casino" });
     this.#now = o.now ?? Date.now;
     this.#random = o.random ?? randomInt;
-    // The first run has a season to play in: the test season, until an admin starts a real one.
+    // The first run has a season to play in: the test season, until an admin creates a real one.
     if (this.#store.seasons().length === 0) {
       const t = this.#now();
-      const s = this.#store.tx(() => {
-        const s = this.#store.addSeason({ name: "Test Season", startedAt: t, plannedEnd: Date.UTC(new Date(t).getUTCFullYear(), 11, 31, 23, 59, 59), startingCredits: this.setting("startingCredits"), startedBy: null });
-        for (const a of this.#store.accounts()) if (a.isPlayer) this.#store.setPlayerSeason(a.userId, s.id);
-        return s;
-      });
-      this.#event("season.start", null, { seasonId: s.id, name: s.name, plannedEnd: s.plannedEnd, startingCredits: s.startingCredits, by: "system" });
+      const s = this.#store.addSeason({ name: "Test Season", state: "active", startsAt: t, endsAt: Date.UTC(new Date(t).getUTCFullYear(), 11, 31, 23, 59, 59), startingCredits: this.setting("startingCredits"), createdBy: null });
+      this.#store.tx(() => this.#store.resetPlayers(s.id));
+      this.#event("season.start", null, { seasonId: s.id, name: s.name, endsAt: s.endsAt, startingCredits: s.startingCredits, by: "system" });
     }
   }
 
@@ -189,41 +188,134 @@ export class Casino {
   }
 
   // ---- seasons ----
+  //
+  // Admins create a season with a start and an end. It starts at its start time
+  // (or straight away), and starting is the season reset: everyone's chips go to
+  // the season's starting chips, and punch cards and full-card bonuses are
+  // cleared. XP, and so VIP levels, carry over. At its end time it ends by
+  // itself: final standings, the winner, and play pauses until the next starts.
 
   season(): Season | null {
+    this.tick();
     return this.#store.activeSeason() ?? null;
   }
 
-  /** The current season, and past ones with their winners, newest first. */
+  /** The current and next seasons, past ones with their winners (newest first), and the reminders. */
   seasons() {
+    this.tick();
     const all = this.#store.seasons();
-    return { current: all.find((s) => s.endedAt === null) ?? null, past: all.filter((s) => s.endedAt !== null) };
+    return {
+      current: all.find((s) => s.state === "active") ?? null,
+      next: all.find((s) => s.state === "scheduled") ?? null,
+      past: all.filter((s) => s.state === "ended"),
+      reminderHours: this.reminderHours(),
+      now: this.#now(),
+    };
   }
 
   standings(seasonId: number, limit = 100) {
     const season = this.#store.season(seasonId);
-    if (!season || season.endedAt === null) throw new CasinoError(404, "No finished season with that number.");
+    if (!season || season.state !== "ended") throw new CasinoError(404, "No finished season with that number.");
     return { season, standings: this.#store.standings(seasonId, limit) };
   }
 
   /**
-   * Starts a season: everyone's balance is set to the starting chips (shown in
-   * the ledger as a season reset), and new players get the same when they join.
-   * Only when no season is running: end the current one first.
+   * Starts and ends seasons on time. Runs before anything that depends on the
+   * season, and on a timer, so a season ends at its end time even when no one is playing.
    */
-  startSeason(adminId: string, input: { name: string; plannedEnd?: number; startingCredits?: number }): Season {
+  tick(): void {
     const t = this.#now();
-    if (this.#store.activeSeason()) throw new CasinoError(409, "A season is running. End it first.");
+    const active = this.#store.activeSeason();
+    if (active && t >= active.endsAt) this.#finish(active, active.endsAt, null, "time");
+    const next = this.#store.scheduledSeason();
+    if (next && !this.#store.activeSeason() && t >= next.startsAt) this.#begin(next, t, null);
+  }
+
+  /**
+   * Creates a season. With no start time (or one in the past) it starts now,
+   * which resets everyone; otherwise it waits for its start time and resets then.
+   * A new season can't overlap the current one, and there's at most one waiting.
+   */
+  createSeason(adminId: string, input: { name: string; startsAt?: number | null; endsAt: number; startingCredits?: number }): Season {
+    this.tick();
+    const t = this.#now();
+    const v = this.#validSeason(input, t);
+    const active = this.#store.activeSeason();
+    if (this.#store.scheduledSeason()) throw new CasinoError(409, "A season is already waiting to start. Change or cancel it instead.");
+    const now = v.startsAt <= t;
+    if (now && active) throw new CasinoError(409, `${active.name} is still running. Stop it first, or start the new season after it ends.`);
+    if (active && v.startsAt < active.endsAt) throw new CasinoError(400, `It must start after ${active.name} ends.`);
+    const season = this.#store.addSeason({ name: v.name, state: "scheduled", startsAt: now ? t : v.startsAt, endsAt: v.endsAt, startingCredits: v.startingCredits, createdBy: adminId });
+    this.#event("season.create", adminId, { seasonId: season.id, name: season.name, startsAt: season.startsAt, endsAt: season.endsAt, startingCredits: season.startingCredits });
+    if (now) this.#begin(season, t, adminId);
+    return this.#store.season(season.id)!;
+  }
+
+  /** Changes the name and times of the waiting season, or the name and end of the current one. */
+  editSeason(adminId: string, id: number, input: { name: string; startsAt?: number | null; endsAt: number; startingCredits?: number }): Season {
+    this.tick();
+    const t = this.#now();
+    const s = this.#store.season(id);
+    if (!s || s.state === "ended") throw new CasinoError(404, "That season has ended or doesn't exist.");
+    const v = this.#validSeason({ ...input, startsAt: s.state === "active" ? s.startsAt : input.startsAt }, t, s.state === "active");
+    if (s.state === "scheduled") {
+      // Starting runs the reset, so it's never a side effect of an edit.
+      if (v.startsAt <= t) throw new CasinoError(400, "Pick a start time in the future, or use Start now.");
+      const active = this.#store.activeSeason();
+      if (active && v.startsAt < active.endsAt) throw new CasinoError(400, `It must start after ${active.name} ends.`);
+    }
+    const next = { name: v.name, startsAt: s.state === "active" ? s.startsAt : v.startsAt, endsAt: v.endsAt, startingCredits: s.state === "active" ? s.startingCredits : v.startingCredits };
+    this.#store.editSeason(id, next);
+    this.#event("season.edit", adminId, { seasonId: id, before: { name: s.name, startsAt: s.startsAt, endsAt: s.endsAt, startingCredits: s.startingCredits }, after: next });
+    this.tick();
+    return this.#store.season(id)!;
+  }
+
+  /** Starts the waiting season now, with its reset. */
+  startNow(adminId: string): Season {
+    this.tick();
+    const next = this.#store.scheduledSeason();
+    if (!next) throw new CasinoError(404, "No season is waiting to start.");
+    const active = this.#store.activeSeason();
+    if (active) throw new CasinoError(409, `${active.name} is still running. Stop it first.`);
+    if (next.endsAt <= this.#now()) throw new CasinoError(400, "Its end time has already passed. Change it first.");
+    this.#begin(next, this.#now(), adminId);
+    return this.#store.season(next.id)!;
+  }
+
+  cancelScheduled(adminId: string): void {
+    const next = this.#store.scheduledSeason();
+    if (!next) throw new CasinoError(404, "No season is waiting to start.");
+    this.#store.deleteScheduledSeason(next.id);
+    this.#event("season.cancel", adminId, { seasonId: next.id, name: next.name, startsAt: next.startsAt, endsAt: next.endsAt });
+  }
+
+  /** Stops the current season early: final standings are kept, and whoever holds the most chips wins. */
+  endSeason(adminId: string) {
+    this.tick();
+    const active = this.#store.activeSeason();
+    if (!active) throw new CasinoError(409, "No season is running.");
+    return this.#finish(active, this.#now(), adminId, "admin");
+  }
+
+  #validSeason(input: { name: string; startsAt?: number | null; endsAt: number; startingCredits?: number }, t: number, running = false) {
     const name = input.name.trim();
     if (name.length < 1 || name.length > 60) throw new CasinoError(400, "Give the season a name of 1-60 characters.");
-    const d = new Date(t);
-    const plannedEnd = input.plannedEnd ?? Date.UTC(d.getUTCFullYear() + 1, d.getUTCMonth(), d.getUTCDate());
-    if (!Number.isSafeInteger(plannedEnd) || plannedEnd <= t) throw new CasinoError(400, "The planned end must be in the future.");
-    const start = input.startingCredits ?? this.setting("startingCredits");
+    const startsAt = input.startsAt ?? t;
+    if (!Number.isSafeInteger(startsAt)) throw new CasinoError(400, "Pick a start time.");
+    if (!Number.isSafeInteger(input.endsAt) || input.endsAt <= Math.max(startsAt, t)) {
+      throw new CasinoError(400, running ? "The end must be in the future." : "The end must be after the start, and in the future.");
+    }
+    const startingCredits = input.startingCredits ?? this.setting("startingCredits");
     const spec = CASINO_SETTINGS.startingCredits;
-    if (!Number.isSafeInteger(start) || start < spec.min || start > spec.max) throw new CasinoError(400, "Starting chips must be a whole number, 0 or more.");
-    const { season, reset, cleared } = this.#store.tx(() => {
-      const season = this.#store.addSeason({ name, startedAt: t, plannedEnd, startingCredits: start, startedBy: adminId });
+    if (!Number.isSafeInteger(startingCredits) || startingCredits < spec.min || startingCredits > spec.max) throw new CasinoError(400, "Starting chips must be a whole number, 0 or more.");
+    return { name, startsAt, endsAt: input.endsAt, startingCredits };
+  }
+
+  /** The season reset, then the season is on. */
+  #begin(season: Season, t: number, by: string | null): void {
+    const start = season.startingCredits;
+    const { reset, cleared } = this.#store.tx(() => {
       let reset = 0;
       let cleared = 0;
       for (const a of this.#store.accounts()) {
@@ -233,27 +325,24 @@ export class Casino {
           reset++;
         }
         cleared += a.balance;
-        if (a.isPlayer) this.#store.setPlayerSeason(a.userId, season.id);
       }
-      return { season, reset, cleared };
+      this.#store.resetPlayers(season.id);
+      this.#store.beginSeason(season.id, t, by);
+      return { reset, cleared };
     });
-    if (this.setting("startingCredits") !== start) this.setSetting(adminId, "startingCredits", start);
-    this.#event("season.start", adminId, { seasonId: season.id, name, startedAt: t, plannedEnd, startingCredits: start, accountsReset: reset, chipsCleared: cleared });
-    return season;
+    if (this.setting("startingCredits") !== start) this.#store.setSetting("startingCredits", start);
+    this.#event("season.start", by, { seasonId: season.id, name: season.name, startedAt: t, endsAt: season.endsAt, startingCredits: start, accountsReset: reset, chipsCleared: cleared, by: by ?? "schedule" });
   }
 
-  /** Ends the season: final standings are kept, and the winner is whoever holds the most chips. Play stops until the next season. */
-  endSeason(adminId: string) {
-    const t = this.#now();
-    const active = this.#store.activeSeason();
-    if (!active) throw new CasinoError(409, "No season is running.");
-    const standings = this.#store.tx(() => this.#store.endSeason(active.id, t, adminId));
+  #finish(active: Season, at: number, by: string | null, reason: "time" | "admin") {
+    const standings = this.#store.tx(() => this.#store.endSeason(active.id, at, by, reason));
     const season = this.#store.season(active.id)!;
-    this.#event("season.end", adminId, {
+    this.#event("season.end", by, {
       seasonId: season.id,
       name: season.name,
-      startedAt: season.startedAt,
-      endedAt: t,
+      startedAt: season.startsAt,
+      endedAt: at,
+      reason,
       players: standings.length,
       winner: season.winnerId ? { userId: season.winnerId, name: season.winnerName, balance: season.winnerBalance } : null,
       top: standings.slice(0, 10),
@@ -262,9 +351,58 @@ export class Casino {
   }
 
   #requireSeason(): Season {
+    this.tick();
     const s = this.#store.activeSeason();
     if (!s) throw new CasinoError(409, "This season is over. The next one starts soon!");
     return s;
+  }
+
+  // ---- season-end reminders ----
+
+  /** Hours before the end of a season when players are warned, largest first. */
+  reminderHours(): number[] {
+    const v = this.#store.setting("seasonReminderHours");
+    return Array.isArray(v) && v.every((h) => Number.isInteger(h)) ? (v as number[]) : DEFAULT_REMINDER_HOURS;
+  }
+
+  /** `null` goes back to the defaults (7 days, 24 hours, 12 hours). */
+  setReminderHours(adminId: string, hours: number[] | null): number[] {
+    const next = hours === null ? DEFAULT_REMINDER_HOURS : [...new Set(hours)].sort((a, b) => b - a);
+    if (next.length > 10 || !next.every((h) => Number.isInteger(h) && h >= 1 && h <= 24 * 366)) {
+      throw new CasinoError(400, "Reminders are up to 10 whole numbers of hours, from 1 to 8784.");
+    }
+    const before = this.reminderHours();
+    this.#store.setSetting("seasonReminderHours", next);
+    this.#event("settings.seasonReminderHours", adminId, { key: "seasonReminderHours", before, after: next });
+    return next;
+  }
+
+  /** The banner to show: the nearest reminder reached, or null. Doesn't count as shown. */
+  #reminder(season: Season | undefined, t: number) {
+    if (!season) return null;
+    const left = season.endsAt - t;
+    const reached = this.reminderHours().filter((h) => left <= h * HOUR_MS);
+    if (left <= 0 || reached.length === 0) return null;
+    return { hours: Math.min(...reached), endsAt: season.endsAt, name: season.name };
+  }
+
+  /**
+   * The desktop asks for this every few minutes. When a reminder is reached
+   * that the player hasn't been shown, it's returned (once) and logged. Reaching
+   * several at once (say, coming back with 10 hours left) shows only the nearest.
+   */
+  seasonNotice(userId: string) {
+    this.tick();
+    const t = this.#now();
+    const season = this.#store.activeSeason();
+    const banner = this.#reminder(season, t);
+    if (!banner || !season || !this.#store.player(userId)) return { banner, notice: null };
+    const sent = new Set(this.#store.noticesSent(season.id, userId));
+    const reached = this.reminderHours().filter((h) => season.endsAt - t <= h * HOUR_MS && !sent.has(h));
+    if (reached.length === 0) return { banner, notice: null };
+    for (const h of reached) this.#store.addNotice(season.id, userId, h, t);
+    this.#event("season.reminder", userId, { seasonId: season.id, hours: banner.hours, covers: reached, endsAt: season.endsAt, leftMs: season.endsAt - t });
+    return { banner, notice: { hours: banner.hours, endsAt: season.endsAt, name: season.name } };
   }
 
   houseEdgeBp(): number {
@@ -283,9 +421,10 @@ export class Casino {
    * Name, picture and perks are refreshed from Discord every time.
    */
   enter(p: CasinoPlayer, context: { ip?: string } = {}): void {
+    this.tick();
     const t = this.#now();
     const season = this.#store.activeSeason();
-    const start = season ? this.setting("startingCredits") : 0;
+    const start = season ? season.startingCredits : 0;
     const isNew = this.#store.tx(() => {
       const isNew = this.#store.upsertPlayer(p, t, season?.id ?? null);
       if (isNew && start > 0) this.#store.move(p.userId, start, "season", `season:${season!.id}`, t);
@@ -302,15 +441,19 @@ export class Casino {
 
   /** What the lobby shows the player. */
   lobby(userId: string) {
+    this.tick();
     const t = this.#now();
     const p = this.#store.player(userId);
     const s = this.settings();
     const levels = vipLevels(s);
-    const stats = this.#store.dayStats(userId, t - DAY_MS);
-    const online = this.#store.online(t - ONLINE_MS);
-    const top = this.#store.topWins(t - DAY_MS, 5);
     const season = this.#store.activeSeason();
-    const last = this.#store.seasons().find((x) => x.endedAt !== null);
+    const next = this.#store.scheduledSeason();
+    const last = this.#store.seasons().find((x) => x.state === "ended");
+    // "Today" never reaches back into the last season.
+    const since = Math.max(t - DAY_MS, season?.startsAt ?? last?.startsAt ?? 0);
+    const stats = this.#store.dayStats(userId, since);
+    const online = this.#store.online(t - ONLINE_MS);
+    const top = this.#store.topWins(since, 5);
     return {
       me: p && {
         name: p.name,
@@ -324,8 +467,11 @@ export class Casino {
         bestTodayBp: stats.bestBp,
       },
       vipLevels: levels,
-      season: season ? { name: season.name, startedAt: season.startedAt, plannedEnd: season.plannedEnd } : null,
+      season: season ? { name: season.name, startsAt: season.startsAt, endsAt: season.endsAt, startingCredits: season.startingCredits } : null,
+      nextSeason: next ? { name: next.name, startsAt: next.startsAt, endsAt: next.endsAt, startingCredits: next.startingCredits } : null,
       lastSeason: last ? { id: last.id, name: last.name, endedAt: last.endedAt, winnerName: last.winnerName, winnerBalance: last.winnerBalance } : null,
+      reminder: this.#reminder(season, t),
+      reminderHours: this.reminderHours(),
       richest: this.#store.richest(20),
       topWins: top,
       online: { count: online.length, names: online.slice(0, 5).map((o) => o.name) },
@@ -423,7 +569,9 @@ export class Casino {
   /** A player's bets, newest first, each with its seeds: the server seed only once it's revealed. */
   bets(userId: string, limit: number, before?: number) {
     const seeds = new Map<number, { serverHash: string; clientSeed: string; serverSeed: string | null }>();
-    return this.#store.bets(userId, limit, before).map((b) => {
+    // Only this season's bets (or the last one's, between seasons).
+    const season = this.#store.activeSeason() ?? this.#store.seasons().find((s) => s.state === "ended");
+    return this.#store.bets(userId, limit, before, season?.startsAt ?? 0).map((b) => {
       let seed = seeds.get(b.seedId);
       if (!seed) {
         const s = this.#store.seed(b.seedId)!;
@@ -513,6 +661,7 @@ export class Casino {
     if (!Number.isSafeInteger(input.amount) || input.amount < 1) reject(400, "Bet a whole number of credits, 1 or more.", "amount");
     if (!Number.isInteger(input.rows) || input.rows < MIN_ROWS || input.rows > MAX_ROWS) reject(400, `Pick ${MIN_ROWS}-${MAX_ROWS} rows.`, "rows");
     if (!RISKS.includes(input.risk)) reject(400, "Pick low, medium or high risk.", "risk");
+    this.tick();
     if (!this.#store.activeSeason()) reject(409, "This season is over. The next one starts soon!", "season");
     if (this.#tooFast(userId, t)) reject(429, "Slow down: too many drops at once.", "rate");
 

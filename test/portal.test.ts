@@ -651,10 +651,15 @@ test("the casino: Discord name and perks, starting chips, drops, and admin-only 
   const seasons = (await call("/api/casino/seasons", { cookie: player })).json;
   assert.equal(seasons.current, null);
   assert.equal((await call(`/api/casino/season?id=${seasons.past[0].id}`, { cookie: player })).json.standings.length, 1);
-  const started = await call("/api/admin/casino/season/start", { method: "POST", cookie: admin, body: { name: "Season 2027", startingCredits: 700 } });
-  assert.equal(started.status, 200);
+  const season = { name: "Season 2027", endsAt: Date.now() + 30 * 24 * 3600_000, startingCredits: 700 };
+  assert.equal((await call("/api/admin/casino/season", { method: "POST", cookie: admin, body: season })).status, 400, "starting now resets everyone: needs confirming");
+  assert.equal((await call("/api/admin/casino/season", { method: "POST", cookie: player, body: { ...season, confirm: true } })).status, 403);
+  const started = await call("/api/admin/casino/season", { method: "POST", cookie: admin, body: { ...season, confirm: true } });
+  assert.equal(started.json.state, "active");
   assert.equal((await call("/api/casino/lobby", { cookie: player })).json.me.balance, 700);
-  assert.deepEqual(store.adminLog(10).map((a) => a.action).filter((a) => /theme|season/.test(a)).sort(), ["casino season end", "casino season start", "casino theme"]);
+  assert.equal((await call("/api/admin/casino/reminders", { method: "POST", cookie: admin, body: { hours: [24, 1] } })).json.hours.join(), "24,1");
+  assert.deepEqual((await call("/api/casino/notices", { method: "POST", cookie: player })).json, { banner: null, notice: null });
+  assert.deepEqual(store.adminLog(10).map((a) => a.action).filter((a) => /theme|season|reminders/.test(a)).sort(), ["casino reminders", "casino season end", "casino season start", "casino theme"]);
   const panel = (await call("/api/admin/casino", { cookie: admin })).json;
   assert.equal(panel.players.length, 1);
   assert.equal(panel.takings.all[0].bets, 1);
