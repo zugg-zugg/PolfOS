@@ -1,5 +1,5 @@
 // Polfwack Casino: the lobby, Plinkko, and the Provably Fair and Bet History windows.
-// The look follows the owner's UI kit. Every drop is decided on the server from the
+// The look follows the owner's UI kit. Every bet is decided on the server from the
 // player's seeds; this page only animates it, and can check it with the revealed seed.
 
 import { api, fill, h } from "./lib.js";
@@ -237,7 +237,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
       h("div", { class: "tps" }, h("h5", {}, "Casino Tasks"), h("ul", {},
         h("li", {}, !data.season ? h("span", { style: "color:#555" }, "Punching is paused between seasons") : me.daily.ready ? h("button", { class: "link", type: "button", onclick: punch }, "Punch my daily card") : h("span", { style: "color:#555" }, "Next punch in ", countdown(me.daily.readyAt))),
         h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("casino-history") }, "View my bet history")),
-        h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("casino-fair") }, "Verify a drop")),
+        h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("casino-fair") }, "Verify a bet")),
         h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("casino-fair") }, "Change my client seed")),
         h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("mixer") }, "Sound & volume")))),
       h("div", { class: "tps" }, h("h5", {}, "Other Places"), h("ul", {},
@@ -252,7 +252,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
         me.vip.next ? `${num(me.vip.next.xp - me.vip.xp)} XP to ${me.vip.next.name}${me.vip.next.bonusBp ? ` (+${pctBp(me.vip.next.bonusBp)})` : ""}` : "Top level!", h("br"),
         `Punch card: day ${me.daily.day} of 7`, h("br"),
         me.daily.fullCard.until ? [h("span", { style: "color:var(--red);font-weight:bold" }, `Full card: +${pctBp(me.daily.fullCard.bonusBp)} on wins`), h("br")] : null,
-        `Drops today: ${num(me.dropsToday)}`, h("br"),
+        `Bets today: ${num(me.dropsToday)}`, h("br"),
         `Best today: ${me.bestTodayBp ? exact(me.bestTodayBp) : "—"}`)),
     );
   }
@@ -260,7 +260,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
   function feature() {
     const top = data.topWins[0];
     return h("div", { class: "mini" },
-      h("h4", {}, h("span", {}, "Top Drop Today!!!"), h("span", { class: "badge hot" }, "HOT!")),
+      h("h4", {}, h("span", {}, "Top Win Today!!!"), h("span", { class: "badge hot" }, "HOT!")),
       h("div", { class: "feature" },
         h("div", { class: "lbl" }, "BIGGEST WIN TODAY"),
         h("div", { class: "led" }, top ? num(top.payout) : "0"),
@@ -317,13 +317,23 @@ export function createCasinoLobby({ os, onSignedOut }) {
     if (!closed && tab === "seasons") render();
   }
 
+  /** Players on the same chips share a place (1, 1, 3); everyone on the most chips gets a trophy. */
   function standingsTable(rows) {
+    const top = rows[0]?.balance ?? 0;
     return rows.length === 0
       ? h("p", { style: "padding:8px;margin:0" }, "No players yet.")
       : h("table", { class: "kit" }, h("tr", {}, h("th", {}, "#"), h("th", {}, "Player"), h("th", { class: "n" }, "Chips")),
-        rows.map((r, i) => h("tr", {}, h("td", {}, (r.rank ?? i + 1) === 1 ? "🏆" : String(r.rank ?? i + 1)),
-          h("td", {}, h("span", { style: "color:var(--link)" }, r.name)), h("td", { class: "n" }, num(r.balance)))));
+        rows.map((r, i) => {
+          const place = r.place ?? rows.findIndex((x) => x.balance === r.balance) + 1;
+          const tied = rows.filter((x) => x.balance === r.balance).length > 1;
+          const won = r.winner ?? (top > 0 && r.balance === top);
+          return h("tr", {}, h("td", { title: tied ? `Tied for place ${place}` : "" }, won ? "🏆" : `${tied ? "=" : ""}${place ?? i + 1}`),
+            h("td", {}, h("span", { style: "color:var(--link)" }, r.name)), h("td", { class: "n" }, num(r.balance)));
+        }));
   }
+
+  /** "Ann", or "Ann & Bob (tied)". */
+  const winnersText = (season) => (season.winners?.length > 1 ? `${season.winners.map((w) => w.name).join(" & ")} (tied)` : season.winnerName);
 
   /** The red banner when a season-end reminder has been reached. */
   function reminderBanner() {
@@ -347,7 +357,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
     return h("div", { class: "mini sclock", style: "margin-bottom:12px" },
       h("h4", {}, h("span", {}, "The season is over!")),
       h("div", { style: "padding:10px 12px;font-size:13px;text-align:center" },
-        l?.winnerName ? ["🏆 ", h("b", {}, l.winnerName), ` won ${l.name} with `, h("b", {}, num(l.winnerBalance)), " chips! 🏆", h("br")] : null,
+        l?.winnerName ? ["🏆 ", h("b", {}, winnersText(l)), ` won ${l.name} with `, h("b", {}, num(l.winnerBalance)), ` chips${l.winners?.length > 1 ? " each" : ""}! 🏆`, h("br")] : null,
         n ? ["Play is paused. ", h("b", {}, n.name), " starts in ", h("span", { class: "led", style: "font-size:16px" }, countdown(n.startsAt)), h("br"),
           `Everyone starts it even, with ${num(n.startingCredits)} chips.`]
           : "Play is paused until the next season starts. Everyone's chips reset to the same amount then.",
@@ -381,12 +391,12 @@ export function createCasinoLobby({ os, onSignedOut }) {
       h("div", { style: "margin-top:12px" }, mini("Past seasons and winners",
         h("div", { style: "padding:8px" }, !past ? "Loading…" : past.length === 0 ? "No season has finished yet." : [
           h("table", { class: "kit", style: "margin-bottom:8px" }, h("tr", {}, h("th", {}, "Season"), h("th", {}, "Winner"), h("th", { class: "n" }, "Chips")),
-            past.map((p) => h("tr", {}, h("td", {}, p.name), h("td", {}, p.winnerName ? ["🏆 ", p.winnerName] : "—"), h("td", { class: "n" }, p.winnerBalance === null ? "—" : num(p.winnerBalance))))),
+            past.map((p) => h("tr", {}, h("td", {}, p.name), h("td", {}, p.winnerName ? ["🏆 ", winnersText(p)] : "—"), h("td", { class: "n" }, p.winnerBalance === null ? "—" : num(p.winnerBalance))))),
           h("div", { style: "margin-bottom:6px" }, "Final standings for: ", select),
           pastPick ? h("div", { style: "margin-bottom:6px" }, `${dateText(pastPick.season.startsAt)} – ${dateText(pastPick.season.endedAt)}.`) : null,
           pastPick ? standingsTable(pastPick.standings.slice(0, 50)) : null]))),
       h("div", { style: "margin-top:12px" }, mini("Season rules", h("div", { style: "padding:10px 14px;font-size:12px;line-height:1.5" }, h("ul", { style: "margin:0;padding-left:18px" },
-        h("li", {}, "Whoever has the most chips when the season ends wins. Ties go to the most XP."),
+        h("li", {}, "Whoever has the most chips when the season ends wins. Players tied on the most chips share the win: they're all winners."),
         h("li", {}, "Everyone starts a season even, with the same chips. Players who join mid-season get the same."),
         h("li", {}, "When a new season starts, chips, punch cards and full-card bonuses reset. XP, and so your VIP level, carries over."),
         h("li", {}, "Between seasons, play and punches are paused."),
@@ -410,7 +420,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
         `Finish all 7 days and you get +${pctBp(d.fullCard.bonusBp)} on every casino win for ${d.fullCard.hours} hours. Server Boosters get extra chips and double XP on every punch.`,
         h("h3", {}, "VIP"), "Each punch earns XP. Higher VIP levels add a bonus on every win, paid on top of the game's payout: ",
         data.vipLevels.map((l) => `${l.name}${l.xp ? ` (${num(l.xp)} XP)` : ""} +${pctBp(l.bonusBp)}`).join(", "),
-        ". Bonuses are a share of your profit on a winning drop, never of a losing one. They're shown separately, so every drop still verifies. A gold star marks Discord Nitro members.",
+        ". Bonuses are a share of your profit on a winning bet, never of a losing one. They're shown separately, so every bet still verifies. A gold star marks Discord Nitro members.",
         h("h3", {}, "Plinkko"), "Pick a bet, a risk level and 8 to 16 rows, then drop the ball. Each peg sends it left or right with even odds, and the slot it lands in pays that multiple of your bet. Edge slots pay most and are hit least. The house keeps about 1 % over many drops.",
         h("h3", {}, "Mines"), "Pick a bet and 1 to 24 mines hidden on a 5×5 board, then turn tiles one at a time. Each star raises the multiplier; a mine loses the bet. Cash out whenever you like. More mines pay more per tile. Leave a round alone too long and it is cashed out for you (or your bet comes back if you hadn't turned a tile).",
         h("h3", {}, "Keno"), "Pick 1 to 10 numbers from 1 to 40 (or press Auto Pick), choose a risk level, and bet. The casino draws 10 numbers; the more of yours it draws, the more you win. The table under the board shows what each number of hits pays for your picks and risk. Low risk pays small amounts often; High pays nothing for most hit counts but a lot for the rare big ones. Every risk level returns the same over many bets: about 99 %. Auto mode places bets for you, with on-win and on-loss bet changes and stop-on-profit and loss limits.",

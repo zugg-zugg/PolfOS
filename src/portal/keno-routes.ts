@@ -53,7 +53,8 @@ export function kenoRoutes(o: { casino: Casino; keno?: Keno; store: Store; now: 
         defaults: Object.fromEntries(Object.entries(KENO_SETTINGS).map(([k, v]) => [k, v.default])),
         limits: KENO_SETTINGS,
         casinoMaxPayout: o.casino.setting("maxPayout"),
-        tops: Object.fromEntries(Object.entries(kenoTables(s.kenoHouseEdgeBp)).map(([risk, byPicks]) => [risk, Object.values(byPicks).map((t) => Math.max(...t))])),
+        houseEdgeBp: o.casino.houseEdgeBp(),
+        tops: Object.fromEntries(Object.entries(kenoTables(o.casino.houseEdgeBp())).map(([risk, byPicks]) => [risk, Object.values(byPicks).map((t) => Math.max(...t))])),
         takings: {
           day: keno.takings(24 * HOUR),
           week: keno.takings(7 * 24 * HOUR),

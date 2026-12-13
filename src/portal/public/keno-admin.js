@@ -6,7 +6,7 @@ import { h } from "./lib.js";
 
 const RISKS = [["kenoRiskClassic", "Classic"], ["kenoRiskLow", "Low"], ["kenoRiskMedium", "Medium"], ["kenoRiskHigh", "High"]];
 const KEYS = [
-  "kenoEnabled", "kenoHouseEdgeBp", ...RISKS.map(([k]) => k), "kenoMinPicks", "kenoMaxPicks", "kenoMinBet", "kenoMaxBet",
+  "kenoEnabled", ...RISKS.map(([k]) => k), "kenoMinPicks", "kenoMaxPicks", "kenoMinBet", "kenoMaxBet",
   "kenoMaxPayout", "kenoAutoBet", "kenoMaxAutoBets", "kenoDrawMs", "kenoInstantBet",
 ];
 
@@ -43,9 +43,7 @@ export async function kenoAdminSection({ load, act }) {
     h("div", { class: "im-row cp-left" },
       check("kenoEnabled", "Keno is open"),
       h("span", { class: s.kenoEnabled ? "muted" : "bad" }, s.kenoEnabled ? "Players can play." : "Closed: bets are refused and logged.")),
-    h("div", { class: "im-row cp-left" },
-      h("label", { class: "cp-setting" }, "House edge: ", box("kenoHouseEdgeBp", "Keno house edge", { scale: 100, width: 70 }), " %"),
-      h("span", { class: "muted" }, "Every table rescales so it returns 100 % minus this, at every risk level.")),
+    h("div", { class: "im-row muted" }, `House edge: ${(k.houseEdgeBp / 100).toFixed(2)} %, the casino-wide one (set under Rules). Every table rescales so it returns 100 % minus this, at every risk level.`),
     h("div", { class: "im-row cp-left" }, "Risk levels offered: ", RISKS.map(([key, label]) => check(key, label))),
     h("div", { class: "im-row cp-left" },
       h("label", { class: "cp-setting" }, "Picks: from ", box("kenoMinPicks", "Fewest picks", { width: 50 }), " to ", box("kenoMaxPicks", "Most picks", { width: 50 }), " numbers")),
@@ -65,7 +63,7 @@ export async function kenoAdminSection({ load, act }) {
       h("button", { class: "btn primary", type: "button", onclick: saveAll }, "Save Keno settings"),
       h("button", { class: "btn", type: "button", onclick: defaults }, "Defaults")),
     h("div", { class: "muted" },
-      "Defaults: open, 1 % edge, all four risks, 1-10 picks, no bet limits, no max payout, auto-bet on with no run limit, a 1.5 second draw, Instant bet allowed. ",
+      "Defaults: open, all four risks, 1-10 picks, no bet limits, no max payout, auto-bet on with no run limit, a 1.5 second draw, Instant bet allowed. ",
       "Changes are saved together (all or nothing) and each one is in the admin history and the casino's event log."),
     h("table", { class: "cp-table" },
       h("tr", {}, h("th", {}, "Top prize"), Array.from({ length: 10 }, (_, i) => h("th", {}, `${i + 1} pick${i ? "s" : ""}`))),

@@ -152,7 +152,7 @@ export function casinoRoutes(o: { casino: Casino; store: Store; now: () => numbe
     "POST /api/admin/casino/season/end": async ({ req, viewer }) => {
       parse(Bodies.confirm, await readJson(req));
       const r = casino.endSeason(viewer.userId);
-      o.store.logAdmin(viewer.userId, viewer.name, "casino season end", JSON.stringify({ id: r.season.id, name: r.season.name, winner: r.season.winnerName, balance: r.season.winnerBalance }), o.now());
+      o.store.logAdmin(viewer.userId, viewer.name, "casino season end", JSON.stringify({ id: r.season.id, name: r.season.name, winner: r.season.winnerName, winners: r.season.winners, balance: r.season.winnerBalance }), o.now());
       return r;
     },
 

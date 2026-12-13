@@ -296,6 +296,24 @@ test("VIP levels pay a flat bonus on winnings as their own line, and drops still
   check(0, 50);
 });
 
+test("seasons: players tied on the most chips share the win, whatever their XP", () => {
+  const { casino: c, store, now } = casino({ t: Date.UTC(2026, 11, 12) });
+  for (const id of ["p", "q", "r"]) c.enter(player(id));
+  c.punch("q"); // q gets XP (and chips)...
+  c.grant(ADMIN, "p", c.balance("q") - c.balance("p"), "tie"); // ...and p is brought level on chips
+  assert.equal(c.balance("p"), c.balance("q"));
+  now.t += H;
+  const ended = c.endSeason(ADMIN);
+  assert.deepEqual(ended.season.winners.map((w) => w.userId).sort(), ["p", "q"]);
+  assert.equal(ended.season.winnerName, "Player p & Player q");
+  assert.deepEqual(ended.standings.map((s) => [s.userId, s.place, s.winner]), [["p", 1, true], ["q", 1, true], ["r", 3, false]]);
+  assert.deepEqual(store.standings(ended.season.id, 10).map((s) => [s.place, s.winner]), [[1, true], [1, true], [3, false]]);
+  assert.deepEqual(c.lobby("r").lastSeason!.winners.map((w) => w.name), ["Player p", "Player q"]);
+  const logged = store.events(0, 500).find((e) => e.type === "season.end")!.data;
+  assert.equal((logged.winners as unknown[]).length, 2);
+  assert.equal(logged.tied, true);
+});
+
 test("seasons: stopping one early saves the standings and the winner and pauses play; the next start resets all but XP", () => {
   const { casino: c, store, now } = casino({ t: Date.UTC(2026, 11, 12) });
   const test = c.season()!;

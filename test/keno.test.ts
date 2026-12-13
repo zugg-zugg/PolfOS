@@ -58,9 +58,21 @@ test("every (picks, risk) table pays back exactly 1 - house edge, never more, at
         assert.ok(t.every((m) => Number.isInteger(m) && m >= 0), "whole basis points");
         for (let h = 1; h <= picks; h++) assert.ok(t[h]! >= t[h - 1]!, `${risk} ${picks}: more hits never pay less`);
         assert.ok(t[picks]! > 0, "hitting every pick always pays");
+        assert.ok(t.every((m) => m === 0 || m >= BP), `${risk} ${picks} at ${edge} bp: no partial refunds (nothing between 0x and 1x): ${t}`);
       }
     }
   }
+});
+
+test("no partial refunds: the top prizes stay put and the other winning counts carry the return", () => {
+  // The full-hit prizes at 10 picks are the headline ones.
+  assert.deepEqual(KENO_RISKS.map((r) => kenoTable(10, r, 100)[10]), [2000 * BP, 300 * BP, 5000 * BP, 10_000 * BP]);
+  // With one pick only a hit can pay, so every risk level pays the same 3.96x.
+  for (const r of KENO_RISKS) assert.deepEqual(kenoTable(1, r, 100), [0, 3.96 * BP], r);
+  // Low 10 picks used to give 0.96x back for 2 hits: now 2 hits pay nothing and 3 hits pay more than 1x.
+  const low10 = kenoTable(10, "low", 100);
+  assert.equal(low10[2], 0);
+  assert.ok(low10[3]! > BP);
 });
 
 test("risk spreads the same return differently: low wins often and small, high rarely and big", () => {
@@ -194,12 +206,12 @@ test("the books stay balanced over thousands of Keno and Plinkko bets, and nothi
 test("every bet, rejection and settings change is logged to the event table and the structured log with the same fields", () => {
   const { casino, keno, store, lines } = setup();
   casino.grant(ADMIN, "p", 10_000, "test");
-  keno.setSettings(ADMIN, { kenoHouseEdgeBp: 200 });
+  casino.setSettings(ADMIN, { houseEdgeBp: 200 });
   const bet = keno.play("p", { amount: 100, picks: [7, 3, 21], risk: "medium", auto: { run: "run-1", index: 4 } }, { requestId: "req-9", ip: "203.0.113.7" });
   assert.throws(() => keno.play("p", { amount: 100, picks: [7, 7], risk: "medium" }, { requestId: "req-10", ip: "203.0.113.7" }), (e: CasinoError) => e.status === 400);
 
   const events = store.events(0, 100);
-  assert.deepEqual(events.map((e) => e.type), ["season.start", "wallet.grant", "settings.kenoHouseEdgeBp", "seed.rotate", "bet.settled", "bet.rejected"]);
+  assert.deepEqual(events.map((e) => e.type), ["season.start", "wallet.grant", "settings.houseEdgeBp", "seed.rotate", "bet.settled", "bet.rejected"]);
   const settled = events.find((e) => e.type === "bet.settled")!;
   assert.equal(settled.userId, "p");
   const d = settled.data;
@@ -213,7 +225,7 @@ test("every bet, rejection and settings change is logged to the event table and 
   assert.equal(d.hitCount, (d.hits as number[]).length);
   const rejected = events.find((e) => e.type === "bet.rejected")!;
   assert.deepEqual([rejected.data.game, rejected.data.reason, rejected.data.requestId, rejected.data.ip], ["keno", "picks", "req-10", "203.0.113.7"]);
-  assert.deepEqual(store.events(0, 100).find((e) => e.type === "settings.kenoHouseEdgeBp")!.data, { key: "kenoHouseEdgeBp", before: 100, after: 200 });
+  assert.deepEqual(store.events(0, 100).find((e) => e.type === "settings.houseEdgeBp")!.data, { key: "houseEdgeBp", before: 100, after: 200 });
 
   // The log line carries the same fields, plus the event type and ID.
   for (const e of events) {
@@ -230,7 +242,7 @@ test("settings: defaults, checks, and each one changes play", () => {
   casino.grant(ADMIN, "p", 1_000_000, "test");
   const s = keno.settings();
   assert.deepEqual(s, Object.fromEntries(Object.entries(KENO_SETTINGS).map(([k, v]) => [k, v.default])));
-  assert.deepEqual([s.kenoEnabled, s.kenoHouseEdgeBp, s.kenoMinBet, s.kenoMaxBet, s.kenoMaxPayout, s.kenoMaxAutoBets, s.kenoDrawMs], [1, 100, 0, 0, 0, 0, 1500]);
+  assert.deepEqual([s.kenoEnabled, keno.info("p").houseEdgeBp, s.kenoMinBet, s.kenoMaxBet, s.kenoMaxPayout, s.kenoMaxAutoBets, s.kenoDrawMs], [1, 100, 0, 0, 0, 0, 1500]);
   const play = (input: Partial<Parameters<Keno["play"]>[1]> = {}) => {
     now.t += 200;
     return keno.play("p", { amount: 100, picks: [1, 2, 3], risk: "classic", ...input });
@@ -241,7 +253,7 @@ test("settings: defaults, checks, and each one changes play", () => {
   };
 
   // Bad changes are refused as a whole.
-  for (const bad of [{ kenoMinPicks: 5, kenoMaxPicks: 4 }, { kenoRiskClassic: 0, kenoRiskLow: 0, kenoRiskMedium: 0, kenoRiskHigh: 0 }, { kenoHouseEdgeBp: 5000 }, { nope: 1 }, { kenoMinBet: 500, kenoMaxBet: 100 }]) {
+  for (const bad of [{ kenoMinPicks: 5, kenoMaxPicks: 4 }, { kenoRiskClassic: 0, kenoRiskLow: 0, kenoRiskMedium: 0, kenoRiskHigh: 0 }, { kenoHouseEdgeBp: 200 }, { nope: 1 }, { kenoMinBet: 500, kenoMaxBet: 100 }]) {
     assert.throws(() => keno.setSettings(ADMIN, bad), (e: CasinoError) => e.status === 400, JSON.stringify(bad));
   }
   assert.deepEqual(keno.settings(), s, "nothing changed");
@@ -272,8 +284,10 @@ test("settings: defaults, checks, and each one changes play", () => {
   play({ auto: { run: "r", index: 3 } });
   refused(409, "autoLimit", { auto: { run: "r", index: 4 } });
 
-  // The house edge rescales the tables, and the bet records the edge it was played at.
-  keno.setSettings(ADMIN, { kenoHouseEdgeBp: 400 });
+  // The casino-wide house edge rescales the tables, and the bet records the edge it was played at.
+  // An old Keno-only edge left in the settings table is ignored.
+  store.setSetting("kenoHouseEdgeBp", 900);
+  casino.setSettings(ADMIN, { houseEdgeBp: 400 });
   const b = play();
   assert.equal(b.houseEdgeBp, 400);
   assert.deepEqual(keno.info("p").tables.classic[3], kenoTable(3, "classic", 400));

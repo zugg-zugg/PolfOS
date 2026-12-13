@@ -92,12 +92,24 @@ export function kenoTable(picks: number, risk: KenoRisk, houseEdgeBp: number): n
       else hi = mid;
     }
     fill(lo);
+    // No partial refunds: anything under 1x pays nothing, and its share of the return goes to the
+    // other paying hit counts (scaled up together, so the curve keeps its shape). The top prize
+    // only takes it when nothing else pays.
+    const refunds = raw.map((m, h) => (h < picks && m > 0 && m < 1 ? h : -1)).filter((h) => h >= 0);
+    if (refunds.length) {
+      for (const h of refunds) raw[h] = 0;
+      const middle = raw.map((m, h) => (h < picks && m > 0 ? h : -1)).filter((h) => h >= 0);
+      const short = target - raw.reduce((s, m, h) => s + odds[h]! * m, 0);
+      const into = middle.length ? middle : [picks];
+      const base = into.reduce((s, h) => s + odds[h]! * raw[h]!, 0);
+      for (const h of into) raw[h] = raw[h]! * (1 + short / base);
+    }
   }
-  const table = raw.map((m) => (m > 0 ? tidy(m * BP) : 0));
+  const table = raw.map((m) => (m > 0 ? Math.max(BP, tidy(m * BP)) : 0));
   // Over the target after rounding: take it back from the most likely paying entry.
   const paying = table.map((_, h) => h).filter((h) => table[h]! > 0).sort((a, b) => odds[b]! - odds[a]!);
   const over = ((expectedReturn(table) - target) * BP) / odds[paying[0]!]!;
-  if (over > 0) table[paying[0]!] = Math.max(0, table[paying[0]!]! - Math.ceil(over));
+  if (over > 0) table[paying[0]!] = Math.max(BP, table[paying[0]!]! - Math.ceil(over));
   // Prizes of 10x and up stay tidy (40x, not 40.0008x): only the most likely entry and those under 10x take the fix.
   for (const h of paying.filter((h, i) => i === 0 || table[h]! < 10 * BP)) {
     const add = Math.floor(((target - expectedReturn(table)) * BP) / odds[h]! + 1e-9);
@@ -171,8 +183,6 @@ function checkPicks(picks: number): void {
 export const KENO_SETTINGS = {
   /** 1 = players can play Keno, 0 = the game is closed. */
   kenoEnabled: { default: 1, min: 0, max: 1 },
-  /** Keno's own house edge; the tables rescale to it. */
-  kenoHouseEdgeBp: { default: 100, min: 0, max: 1000 },
   /** Which risk levels players may pick (1 = offered). */
   kenoRiskClassic: { default: 1, min: 0, max: 1 },
   kenoRiskLow: { default: 1, min: 0, max: 1 },
@@ -264,8 +274,9 @@ export class Keno {
     const s = this.settings();
     return {
       enabled: s.kenoEnabled === 1,
-      houseEdgeBp: s.kenoHouseEdgeBp,
-      tables: kenoTables(s.kenoHouseEdgeBp),
+      // The casino-wide edge, the same for every game: the tables rescale to it.
+      houseEdgeBp: this.#casino.houseEdgeBp(),
+      tables: kenoTables(this.#casino.houseEdgeBp()),
       risks: this.risks(s),
       minPicks: s.kenoMinPicks,
       maxPicks: s.kenoMaxPicks,
@@ -319,7 +330,7 @@ export class Keno {
     }
 
     const sorted = [...picks].sort((a, b) => a - b);
-    const edge = s.kenoHouseEdgeBp;
+    const edge = this.#casino.houseEdgeBp();
     const bet = this.#casino.settleBet(
       userId,
       { game: "keno", amount: input.amount, houseEdgeBp: edge, maxPayout: this.maxPayout(s), fields },

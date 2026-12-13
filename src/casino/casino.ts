@@ -26,7 +26,7 @@ export const DEFAULT_REMINDER_HOURS = [7 * 24, 24, 12];
 /** Settings admins change in the Control Panel, with their defaults. */
 export const CASINO_SETTINGS = {
   houseEdgeBp: { default: DEFAULT_HOUSE_EDGE_BP, min: 0, max: MAX_HOUSE_EDGE_BP },
-  /** Largest payout one drop may pay, bonuses included. 0 = no limit (off). */
+  /** Largest payout one bet may pay (any game), bonuses included. 0 = no limit (off). */
   maxPayout: { default: 0, min: 0, max: 1e12 },
   /** Chips each player starts the season with (and new players get when they join mid-season). */
   startingCredits: { default: 20_000, min: 0, max: 1e12 },
@@ -349,6 +349,9 @@ export class Casino {
       reason,
       players: standings.length,
       winner: season.winnerId ? { userId: season.winnerId, name: season.winnerName, balance: season.winnerBalance } : null,
+      // A tie for the most chips shares the win: every one of them is a winner.
+      winners: season.winners.map((w) => ({ ...w, balance: season.winnerBalance })),
+      tied: season.winners.length > 1,
       top: standings.slice(0, 10),
     });
     return { season, standings: standings.slice(0, 100) };
@@ -473,7 +476,7 @@ export class Casino {
       vipLevels: levels,
       season: season ? { name: season.name, startsAt: season.startsAt, endsAt: season.endsAt, startingCredits: season.startingCredits } : null,
       nextSeason: next ? { name: next.name, startsAt: next.startsAt, endsAt: next.endsAt, startingCredits: next.startingCredits } : null,
-      lastSeason: last ? { id: last.id, name: last.name, endedAt: last.endedAt, winnerName: last.winnerName, winnerBalance: last.winnerBalance } : null,
+      lastSeason: last ? { id: last.id, name: last.name, endedAt: last.endedAt, winnerName: last.winnerName, winnerBalance: last.winnerBalance, winners: last.winners } : null,
       reminder: this.#reminder(season, t),
       reminderHours: this.reminderHours(),
       richest: this.#store.richest(20),
