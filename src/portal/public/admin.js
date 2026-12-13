@@ -3,6 +3,7 @@
 // recorded on the server with who made it.
 
 import { api, clock, fill, h } from "./lib.js";
+import { kenoAdminSection } from "./keno-admin.js";
 import * as sound from "./sounds.js";
 import { minesSection } from "./admin-mines.js";
 
@@ -245,7 +246,7 @@ export function createAdmin({ onSignedOut }) {
     },
 
     async casino() {
-      const [c, mines] = await Promise.all([load("/api/admin/casino"), load("/api/admin/casino/mines")]);
+      const [c, mines, kenoSection] = await Promise.all([load("/api/admin/casino"), load("/api/admin/casino/mines"), kenoAdminSection({ load, act })]);
       if (!c) return null;
       const n = (v) => Number(v).toLocaleString();
       const pct = (x) => `${(x * 100).toFixed(2)} %`;
@@ -293,9 +294,10 @@ export function createAdmin({ onSignedOut }) {
             : `Books balance: ${n(c.books.balances)} chips held = ${n(c.books.ledger)} in the ledger.`)),
         h("fieldset", { class: "group" }, h("legend", {}, "Rules"),
           field("houseEdgeBp", "House edge", "%", 100),
-          field("maxPayout", "Max payout per drop, bonuses included (0 = off)", "chips"),
-          h("div", { class: "muted" }, "Plinkko's tables are rescaled to the house edge, so players get back 100 % minus the edge over many drops (before VIP and full-card bonuses).")),
+          field("maxPayout", "Max payout per bet, bonuses included (0 = off)", "chips"),
+          h("div", { class: "muted" }, "One house edge for the whole casino: Plinkko, Mines and Keno all rescale their tables to it, so players get back 100 % minus the edge over many bets (before VIP and full-card bonuses). A Mines round keeps the edge it started with. The max payout applies to every game; Mines and Keno can set a lower one of their own.")),
         mines ? minesSection(mines, act) : null,
+        kenoSection,
         h("fieldset", { class: "group" }, h("legend", {}, "Daily punch card"),
           h("table", { class: "cp-table" }, h("tr", {}, days.map((_, i) => h("th", {}, `Day ${i + 1}`))), h("tr", {}, days.map((k, i) => h("td", {}, box(k, `Day ${i + 1} chips`))))),
           h("div", { class: "im-row cp-left" },
@@ -314,7 +316,7 @@ export function createAdmin({ onSignedOut }) {
               h("td", {}, l.name === "Bronze" ? "0 (everyone)" : box(`vip${l.name}Xp`, `${l.name} XP`)),
               h("td", {}, "+", box(`vip${l.name}BonusBp`, `${l.name} bonus`, 100), " %")))),
           buttons(vipKeys),
-          h("div", { class: "muted" }, "The bonus is a share of the profit on a winning drop, paid as its own line (so drops still verify), and stacks with the full-card bonus. Each level needs more XP than the one below. Nitro members get a gold star.")),
+          h("div", { class: "muted" }, "The bonus is a share of the profit on a winning bet, paid as its own line (so bets still verify), and stacks with the full-card bonus. Each level needs more XP than the one below. Nitro members get a gold star.")),
         h("fieldset", { class: "group" }, h("legend", {}, "Give or take chips"),
           c.players.length === 0 ? h("p", { class: "muted" }, "No one has opened the casino yet.") : h("div", { class: "im-row cp-left" }, who, amount, reason,
             h("button", { class: "btn primary", type: "button", onclick: () => act("/api/admin/casino/grant", { userId: who.value, amount: Math.trunc(Number(amount.value)), reason: reason.value }, (r) => `Done. Their balance is ${n(r.balance)}.`) }, "Apply")),
@@ -395,7 +397,7 @@ export function createAdmin({ onSignedOut }) {
       if (!current && !next && last) {
         blocks.push(h("div", { class: "cp-prompt" },
           h("b", {}, `${last.name} ended ${when(last.endedAt)}`), last.endReason === "time" ? " (it reached its end time)." : " (stopped early).",
-          " ", last.winnerName ? ["Winner: ", h("b", {}, last.winnerName), ` with ${n(last.winnerBalance)} chips.`] : "No winner.",
+          " ", last.winnerName ? [last.winners?.length > 1 ? "Winners (tied): " : "Winner: ", h("b", {}, last.winnerName), ` with ${n(last.winnerBalance)} chips${last.winners?.length > 1 ? " each" : ""}.`] : "No winner.",
           h("br"), "Play is paused. Run the season reset and start the next season below, so everyone starts even."));
       }
 
@@ -410,8 +412,8 @@ export function createAdmin({ onSignedOut }) {
           seasonForm({ id: current.id, running: true, name: current.name, startsAt: current.startsAt, endsAt: current.endsAt, chips: current.startingCredits, startNow: false, canStartNow: false, submit: "Save" }),
           h("div", { class: "im-row cp-left" },
             h("button", { class: "btn", type: "button", onclick: () => {
-              if (!confirm(`Stop ${current.name} now, before its end time?\n\nPlay stops for everyone, the final standings are saved, and the player with the most chips wins. Balances reset when the next season starts.\n\nThis can't be undone.`)) return;
-              void act("/api/admin/casino/season/end", { confirm: true }, (r) => `${r.season.name} has ended. ${r.season.winnerName ? `Winner: ${r.season.winnerName} with ${n(r.season.winnerBalance)} chips.` : "No winner."}`);
+              if (!confirm(`Stop ${current.name} now, before its end time?\n\nPlay stops for everyone, the final standings are saved, and whoever has the most chips wins (a tie shares the win). Balances reset when the next season starts.\n\nThis can't be undone.`)) return;
+              void act("/api/admin/casino/season/end", { confirm: true }, (r) => `${r.season.name} has ended. ${r.season.winnerName ? `${r.season.winners?.length > 1 ? "Winners (tied)" : "Winner"}: ${r.season.winnerName} with ${n(r.season.winnerBalance)} chips.` : "No winner."}`);
             } }, "Stop season now…"))));
       }
 
@@ -462,7 +464,7 @@ export function createAdmin({ onSignedOut }) {
             h("td", {}, h("button", { class: "btn", type: "button", onclick: () => { seasonView = s.id; void render(); } }, "Standings"))))),
         standings ? h("div", {}, h("h4", {}, `${view.name}: final standings`),
           h("table", { class: "cp-table" }, h("tr", {}, ["#", "Player", "Chips", "XP"].map((t) => h("th", {}, t))),
-            standings.standings.map((r) => h("tr", {}, h("td", {}, String(r.rank)), h("td", {}, r.name), h("td", {}, n(r.balance)), h("td", {}, n(r.xp)))))) : null));
+            standings.standings.map((r) => h("tr", {}, h("td", {}, r.winner ? `🏆 ${r.place}` : String(r.place ?? r.rank)), h("td", {}, r.name), h("td", {}, n(r.balance)), h("td", {}, n(r.xp)))))) : null));
       blocks.push(h("fieldset", { class: "group" }, h("legend", {}, "The January cutover"),
         h("p", {}, "Chips in the Test Season are test chips, kept apart from the Discord casino's economy, and they are not carried over. The plan is in docs/casino.md.")));
       return h("div", {}, blocks);

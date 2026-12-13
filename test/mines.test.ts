@@ -295,7 +295,7 @@ test("refusals change nothing and are logged: funds, limits, mines, tiles, rate"
 test("admin settings: closing the game, auto-bet off, caps, and every change is an event", () => {
   const { mines, casino, store, now } = setup();
   casino.grant(ADMIN, "p", 1_000_000, "test");
-  assert.equal(mines.settings().houseEdgeBp, 100);
+  assert.ok(!("houseEdgeBp" in mines.settings()), "the house edge is casino-wide");
   assert.equal(mines.settings().maxPayout, 0);
   assert.equal(mines.settings().maxBet, 0);
   mines.setSetting(ADMIN, "enabled", 0);
@@ -319,12 +319,16 @@ test("admin settings: closing the game, auto-bet off, caps, and every change is 
   const r2 = mines.start("p", { amount: 100, mines: 24 });
   const safe2 = [...Array(TILES).keys()].find((x) => !layout(store, "p", r2.nonce, 24).includes(x))!;
   assert.equal(mines.reveal("p", { tile: safe2 }).result!.payout, 150);
-  mines.setSetting(ADMIN, "houseEdgeBp", 250);
-  assert.equal(mines.state("p").tables[24]![1], multiplierBp(24, 1, 250));
-  assert.throws(() => mines.setSetting(ADMIN, "houseEdgeBp", 5000), (e: CasinoError) => e.status === 400);
+  casino.setSettings(ADMIN, { houseEdgeBp: 250 });
+  assert.equal(mines.state("p").tables[24]![1], multiplierBp(24, 1, 250), "Mines uses the casino-wide edge");
+  // An old per-game edge in the settings table is ignored.
+  store.setSetting("mines.houseEdgeBp", 900);
+  assert.equal(mines.state("p").houseEdgeBp, 250);
+  assert.throws(() => mines.setSetting(ADMIN, "houseEdgeBp" as "enabled", 250), (e: CasinoError) => e.status === 400);
+  casino.setSettings(ADMIN, { houseEdgeBp: null });
   assert.throws(() => mines.setSetting(ADMIN, "nope" as "enabled", 1), (e: CasinoError) => e.status === 400);
   const settings = store.events(0, 500).filter((e) => e.type.startsWith("settings.mines."));
-  assert.ok(settings.length >= 8);
+  assert.ok(settings.length >= 6);
   assert.deepEqual(Object.keys(settings[0]!.data).sort(), ["after", "before", "game", "key"]);
   for (const key of Object.keys(MINES_SETTINGS)) assert.ok(key in mines.settings());
   // The admin can close a round by the stale rule.
@@ -337,6 +341,58 @@ test("admin settings: closing the game, auto-bet off, caps, and every change is 
   const panel = mines.admin();
   assert.equal(panel.takings.all.bets, 3);
   assert.equal(panel.open.length, 0);
+});
+
+test("the house edge and the caps are locked when a round starts, for every way it can end", () => {
+  const { mines, casino, store, now } = setup();
+  casino.grant(ADMIN, "p", 1_000_000, "test");
+  const safeTiles = (nonce: number, m: number) => [...Array(TILES).keys()].filter((x) => !layout(store, "p", nonce, m).includes(x));
+  // Started with no caps at 1 %: an admin adding a 2x cap and a 5 % edge mid-round changes nothing.
+  const r = mines.start("p", { amount: 100, mines: 24 });
+  mines.setSetting(ADMIN, "maxMultiplier", 2);
+  mines.setSetting(ADMIN, "maxPayout", 120);
+  casino.setSettings(ADMIN, { houseEdgeBp: 500 });
+  now.t += 1000;
+  const out = mines.reveal("p", { tile: safeTiles(r.nonce, 24)[0]! });
+  assert.equal(out.status, "cleared");
+  assert.equal(out.result!.multiplierBp, multiplierBp(24, 1, 100));
+  assert.equal(out.result!.capped, false);
+  // Started under the caps: removing them mid-round keeps them, through a cash-out...
+  now.t += 1000;
+  const r2 = mines.start("p", { amount: 100, mines: 3 });
+  assert.deepEqual([r2.houseEdgeBp, r2.maxMultiplier, r2.maxPayout], [500, 2, 120]);
+  mines.setSetting(ADMIN, "maxMultiplier", null);
+  mines.setSetting(ADMIN, "maxPayout", null);
+  casino.setSettings(ADMIN, { houseEdgeBp: null });
+  const safe2 = safeTiles(r2.nonce, 3);
+  let v = mines.reveal("p", { tile: safe2[0]! });
+  for (let i = 1; v.status === "open" && i < 6; i++) {
+    now.t += 1000;
+    v = mines.reveal("p", { tile: safe2[i]! });
+  }
+  assert.equal(v.status, "capped", "the locked 2x / 120-chip caps still apply");
+  assert.ok(v.result!.payout <= 120);
+  // ...and through the stale rule and an admin close.
+  casino.setSettings(ADMIN, { houseEdgeBp: 300 });
+  mines.setSetting(ADMIN, "maxPayout", 200);
+  now.t += 1000;
+  const r3 = mines.start("p", { amount: 100, mines: 3 });
+  mines.setSetting(ADMIN, "maxPayout", null);
+  casino.setSettings(ADMIN, { houseEdgeBp: null });
+  now.t += 1000;
+  mines.reveal("p", { tile: safeTiles(r3.nonce, 3)[0]! });
+  const closed = mines.adminClose(ADMIN, r3.id)!;
+  assert.equal(closed.result!.payout, Math.min(200, payoutFor(100, multiplierBp(3, 1, 300))));
+  const bet = store.bets("p", 1)[0]!;
+  assert.equal(bet.houseEdgeBp, 300);
+  // The locked values are in the log.
+  const start = store.events(0, 1000).filter((e) => e.type === "mines.start").at(-1)!;
+  assert.deepEqual([start.data.houseEdgeBp, start.data.maxMultiplier, start.data.maxPayout], [300, 0, 200]);
+  // The casino-wide max payout per bet covers Mines too: the lower cap is locked on the round.
+  casino.setSettings(ADMIN, { maxPayout: 150 });
+  mines.setSetting(ADMIN, "maxPayout", 400);
+  now.t += 1000;
+  assert.equal(mines.start("p", { amount: 10, mines: 3 }).maxPayout, 150);
 });
 
 test("every round can be verified from the revealed seed", () => {

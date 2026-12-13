@@ -1,5 +1,5 @@
 // Polfwack Casino: the lobby, Plinkko, and the Provably Fair and Bet History windows.
-// The look follows the owner's UI kit. Every drop is decided on the server from the
+// The look follows the owner's UI kit. Every bet is decided on the server from the
 // player's seeds; this page only animates it, and can check it with the revealed seed.
 
 import { api, fill, h } from "./lib.js";
@@ -8,6 +8,8 @@ import { createMinesVerifier, minesArt, mult as minesMult } from "./mines.js";
 
 const BP = 10_000;
 const RISKS = [["low", "Low"], ["medium", "Medium"], ["high", "High"]];
+const KENO_RISKS = [["classic", "Classic"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]];
+const GAME_NAMES = { plinkko: "Plinkko", mines: "Mines", keno: "Keno" };
 const GAMES = [
   { id: "plinkko", name: "Plinkko", text: "Drop the chip, watch it bounce. Up to 310×!", art: plinkkoArt, bg: "var(--navy)", badge: "new" },
   { id: "mines", name: "Mines", text: "Find the stars, dodge the mines. Cash out anytime!", art: minesArt, bg: "var(--felt)", badge: "new" },
@@ -17,7 +19,7 @@ const GAMES = [
   { name: "Roulette", text: "Single-zero European wheel.", art: () => h("div", { class: "wheel-art" }), bg: "var(--felt)" },
   { name: "Video Poker", text: "Jacks or Better. Hold, draw, win.", art: () => h("b", { style: "color:var(--gold);font:bold 13px Verdana" }, "ROYAL FLUSH"), bg: "var(--felt)" },
   { name: "Crash", text: "The multiplier climbs. Cash out before it crashes!", art: () => crashArt(), bg: "var(--navy)" },
-  { name: "Keno", text: "Pick up to 10 numbers. 20 balls drawn.", art: () => h("b", { style: "color:#fff;font:bold 20px Tahoma" }, "● ⑰ ● ㊷"), bg: "var(--navy)" },
+  { id: "keno", name: "Keno", text: "Pick up to 10 numbers, 10 balls drawn. Up to 10,000×!", art: kenoArt, bg: "var(--navy)", badge: "new" },
 ];
 
 const num = (n) => Number(n).toLocaleString();
@@ -36,8 +38,8 @@ function slotColour(index, count) {
 const multColour = (bp) => (bp >= 10 * BP ? "#ff2a2a" : bp >= 2 * BP ? "#ff7a00" : bp >= BP ? "#ffd700" : "#fff27a");
 
 /** Shared between the casino's windows. */
-const shared = { lobby: null, plinkko: null, verify: null };
-const refreshLobby = () => shared.lobby?.refresh();
+export const shared = { lobby: null, plinkko: null, keno: null, verify: null };
+export const refreshLobby = () => shared.lobby?.refresh();
 
 // ---- the casino theme, picked by admins for everyone ----
 
@@ -48,7 +50,7 @@ export function applyTheme(theme) {
 let themeTimer = null;
 let themeUsers = 0;
 /** While any casino window is open, picks up a theme change within 30 seconds. Returns the stop function. */
-function watchTheme() {
+export function watchTheme() {
   themeUsers++;
   if (!themeTimer) {
     themeTimer = setInterval(() => {
@@ -154,6 +156,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
     }
     void load(false);
     shared.plinkko?.refresh();
+    shared.keno?.refresh();
   }
 
   /** Server time minus ours, so countdowns match the server. */
@@ -223,7 +226,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
             if (id === "games") view.querySelector(".tiles")?.scrollIntoView({ behavior: "smooth" });
           } }, label))),
       h("div", { class: "ticker", "aria-hidden": "true" }, h("span", {},
-        `★ WELCOME TO POLFWACK CASINO, ${me.name.toUpperCase()} ★ ${data.theme === "christmas" ? "HAPPY HOLIDAYS! ★ " : ""}${data.season ? `${data.season.name.toUpperCase()} ENDS ${whenText(data.season.endsAt).toUpperCase()}: MOST CHIPS WINS` : "THE SEASON IS OVER: THE NEXT ONE STARTS SOON"} ★ NEW GAME: PLINKKO — UP TO 310× ★ NEW: MINES — CASH OUT ANYTIME ★ EVERY DROP IS PROVABLY FAIR ★ PUNCH YOUR DAILY CARD FOR FREE CHIPS ★ ${num(data.visits)} VISITS AND COUNTING ★`)),
+        `★ WELCOME TO POLFWACK CASINO, ${me.name.toUpperCase()} ★ ${data.theme === "christmas" ? "HAPPY HOLIDAYS! ★ " : ""}${data.season ? `${data.season.name.toUpperCase()} ENDS ${whenText(data.season.endsAt).toUpperCase()}: MOST CHIPS WINS` : "THE SEASON IS OVER: THE NEXT ONE STARTS SOON"} ★ NEW GAME: KENO — PICK 10, WIN UP TO 10,000× ★ NEW: MINES — CASH OUT ANYTIME ★ PLINKKO — UP TO 310× ★ EVERY BET IS PROVABLY FAIR ★ PUNCH YOUR DAILY CARD FOR FREE CHIPS ★ ${num(data.visits)} VISITS AND COUNTING ★`)),
     ];
   }
 
@@ -234,7 +237,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
       h("div", { class: "tps" }, h("h5", {}, "Casino Tasks"), h("ul", {},
         h("li", {}, !data.season ? h("span", { style: "color:#555" }, "Punching is paused between seasons") : me.daily.ready ? h("button", { class: "link", type: "button", onclick: punch }, "Punch my daily card") : h("span", { style: "color:#555" }, "Next punch in ", countdown(me.daily.readyAt))),
         h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("casino-history") }, "View my bet history")),
-        h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("casino-fair") }, "Verify a drop")),
+        h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("casino-fair") }, "Verify a bet")),
         h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("casino-fair") }, "Change my client seed")),
         h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("mixer") }, "Sound & volume")))),
       h("div", { class: "tps" }, h("h5", {}, "Other Places"), h("ul", {},
@@ -249,7 +252,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
         me.vip.next ? `${num(me.vip.next.xp - me.vip.xp)} XP to ${me.vip.next.name}${me.vip.next.bonusBp ? ` (+${pctBp(me.vip.next.bonusBp)})` : ""}` : "Top level!", h("br"),
         `Punch card: day ${me.daily.day} of 7`, h("br"),
         me.daily.fullCard.until ? [h("span", { style: "color:var(--red);font-weight:bold" }, `Full card: +${pctBp(me.daily.fullCard.bonusBp)} on wins`), h("br")] : null,
-        `Drops today: ${num(me.dropsToday)}`, h("br"),
+        `Bets today: ${num(me.dropsToday)}`, h("br"),
         `Best today: ${me.bestTodayBp ? exact(me.bestTodayBp) : "—"}`)),
     );
   }
@@ -257,12 +260,12 @@ export function createCasinoLobby({ os, onSignedOut }) {
   function feature() {
     const top = data.topWins[0];
     return h("div", { class: "mini" },
-      h("h4", {}, h("span", {}, "Top Drop Today!!!"), h("span", { class: "badge hot" }, "HOT!")),
+      h("h4", {}, h("span", {}, "Top Win Today!!!"), h("span", { class: "badge hot" }, "HOT!")),
       h("div", { class: "feature" },
         h("div", { class: "lbl" }, "BIGGEST WIN TODAY"),
         h("div", { class: "led" }, top ? num(top.payout) : "0"),
         h("button", { class: "go", type: "button", style: "height:40px;padding:0 24px;font-size:18px;justify-self:end", onclick: () => go("plinkko") }, "Play Plinkko Now! »"),
-        h("div", { style: "grid-column:span 2" }, top ? `${top.name} hit ${exact(top.multiplierBp)} on ${top.game === "mines" ? "Mines" : "Plinkko"} today. Your turn!` : "No big wins yet today. Be the first!")));
+        h("div", { style: "grid-column:span 2" }, top ? `${top.name} hit ${exact(top.multiplierBp)} on ${GAME_NAMES[top.game] ?? top.game} today. Your turn!` : "No big wins yet today. Be the first!")));
   }
 
   function room() {
@@ -297,7 +300,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
       ? h("p", { style: "padding:8px;margin:0" }, "No winners yet today.")
       : h("table", { class: "kit" }, h("tr", {}, h("th", {}, "Player"), h("th", {}, "Game"), h("th", { class: "n" }, "Won")),
         data.topWins.slice(0, limit).map((w) => h("tr", {}, h("td", {}, h("span", { style: "color:var(--link)" }, w.name)),
-          h("td", {}, w.game === "mines" ? "Mines" : "Plinkko"), h("td", { class: "n won", title: exact(w.multiplierBp) }, num(w.payout)))));
+          h("td", {}, GAME_NAMES[w.game] ?? w.game), h("td", { class: "n won", title: exact(w.multiplierBp) }, num(w.payout)))));
   }
 
   /** Past seasons, loaded when the Seasons tab opens. */
@@ -314,13 +317,23 @@ export function createCasinoLobby({ os, onSignedOut }) {
     if (!closed && tab === "seasons") render();
   }
 
+  /** Players on the same chips share a place (1, 1, 3); everyone on the most chips gets a trophy. */
   function standingsTable(rows) {
+    const top = rows[0]?.balance ?? 0;
     return rows.length === 0
       ? h("p", { style: "padding:8px;margin:0" }, "No players yet.")
       : h("table", { class: "kit" }, h("tr", {}, h("th", {}, "#"), h("th", {}, "Player"), h("th", { class: "n" }, "Chips")),
-        rows.map((r, i) => h("tr", {}, h("td", {}, (r.rank ?? i + 1) === 1 ? "🏆" : String(r.rank ?? i + 1)),
-          h("td", {}, h("span", { style: "color:var(--link)" }, r.name)), h("td", { class: "n" }, num(r.balance)))));
+        rows.map((r, i) => {
+          const place = r.place ?? rows.findIndex((x) => x.balance === r.balance) + 1;
+          const tied = rows.filter((x) => x.balance === r.balance).length > 1;
+          const won = r.winner ?? (top > 0 && r.balance === top);
+          return h("tr", {}, h("td", { title: tied ? `Tied for place ${place}` : "" }, won ? "🏆" : `${tied ? "=" : ""}${place ?? i + 1}`),
+            h("td", {}, h("span", { style: "color:var(--link)" }, r.name)), h("td", { class: "n" }, num(r.balance)));
+        }));
   }
+
+  /** "Ann", or "Ann & Bob (tied)". */
+  const winnersText = (season) => (season.winners?.length > 1 ? `${season.winners.map((w) => w.name).join(" & ")} (tied)` : season.winnerName);
 
   /** The red banner when a season-end reminder has been reached. */
   function reminderBanner() {
@@ -344,7 +357,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
     return h("div", { class: "mini sclock", style: "margin-bottom:12px" },
       h("h4", {}, h("span", {}, "The season is over!")),
       h("div", { style: "padding:10px 12px;font-size:13px;text-align:center" },
-        l?.winnerName ? ["🏆 ", h("b", {}, l.winnerName), ` won ${l.name} with `, h("b", {}, num(l.winnerBalance)), " chips! 🏆", h("br")] : null,
+        l?.winnerName ? ["🏆 ", h("b", {}, winnersText(l)), ` won ${l.name} with `, h("b", {}, num(l.winnerBalance)), ` chips${l.winners?.length > 1 ? " each" : ""}! 🏆`, h("br")] : null,
         n ? ["Play is paused. ", h("b", {}, n.name), " starts in ", h("span", { class: "led", style: "font-size:16px" }, countdown(n.startsAt)), h("br"),
           `Everyone starts it even, with ${num(n.startingCredits)} chips.`]
           : "Play is paused until the next season starts. Everyone's chips reset to the same amount then.",
@@ -378,12 +391,12 @@ export function createCasinoLobby({ os, onSignedOut }) {
       h("div", { style: "margin-top:12px" }, mini("Past seasons and winners",
         h("div", { style: "padding:8px" }, !past ? "Loading…" : past.length === 0 ? "No season has finished yet." : [
           h("table", { class: "kit", style: "margin-bottom:8px" }, h("tr", {}, h("th", {}, "Season"), h("th", {}, "Winner"), h("th", { class: "n" }, "Chips")),
-            past.map((p) => h("tr", {}, h("td", {}, p.name), h("td", {}, p.winnerName ? ["🏆 ", p.winnerName] : "—"), h("td", { class: "n" }, p.winnerBalance === null ? "—" : num(p.winnerBalance))))),
+            past.map((p) => h("tr", {}, h("td", {}, p.name), h("td", {}, p.winnerName ? ["🏆 ", winnersText(p)] : "—"), h("td", { class: "n" }, p.winnerBalance === null ? "—" : num(p.winnerBalance))))),
           h("div", { style: "margin-bottom:6px" }, "Final standings for: ", select),
           pastPick ? h("div", { style: "margin-bottom:6px" }, `${dateText(pastPick.season.startsAt)} – ${dateText(pastPick.season.endedAt)}.`) : null,
           pastPick ? standingsTable(pastPick.standings.slice(0, 50)) : null]))),
       h("div", { style: "margin-top:12px" }, mini("Season rules", h("div", { style: "padding:10px 14px;font-size:12px;line-height:1.5" }, h("ul", { style: "margin:0;padding-left:18px" },
-        h("li", {}, "Whoever has the most chips when the season ends wins. Ties go to the most XP."),
+        h("li", {}, "Whoever has the most chips when the season ends wins. Players tied on the most chips share the win: they're all winners."),
         h("li", {}, "Everyone starts a season even, with the same chips. Players who join mid-season get the same."),
         h("li", {}, "When a new season starts, chips, punch cards and full-card bonuses reset. XP, and so your VIP level, carries over."),
         h("li", {}, "Between seasons, play and punches are paused."),
@@ -407,9 +420,10 @@ export function createCasinoLobby({ os, onSignedOut }) {
         `Finish all 7 days and you get +${pctBp(d.fullCard.bonusBp)} on every casino win for ${d.fullCard.hours} hours. Server Boosters get extra chips and double XP on every punch.`,
         h("h3", {}, "VIP"), "Each punch earns XP. Higher VIP levels add a bonus on every win, paid on top of the game's payout: ",
         data.vipLevels.map((l) => `${l.name}${l.xp ? ` (${num(l.xp)} XP)` : ""} +${pctBp(l.bonusBp)}`).join(", "),
-        ". Bonuses are a share of your profit on a winning drop, never of a losing one. They're shown separately, so every drop still verifies. A gold star marks Discord Nitro members.",
+        ". Bonuses are a share of your profit on a winning bet, never of a losing one. They're shown separately, so every bet still verifies. A gold star marks Discord Nitro members.",
         h("h3", {}, "Plinkko"), "Pick a bet, a risk level and 8 to 16 rows, then drop the ball. Each peg sends it left or right with even odds, and the slot it lands in pays that multiple of your bet. Edge slots pay most and are hit least. The house keeps about 1 % over many drops.",
         h("h3", {}, "Mines"), "Pick a bet and 1 to 24 mines hidden on a 5×5 board, then turn tiles one at a time. Each star raises the multiplier; a mine loses the bet. Cash out whenever you like. More mines pay more per tile. Leave a round alone too long and it is cashed out for you (or your bet comes back if you hadn't turned a tile).",
+        h("h3", {}, "Keno"), "Pick 1 to 10 numbers from 1 to 40 (or press Auto Pick), choose a risk level, and bet. The casino draws 10 numbers; the more of yours it draws, the more you win. The table under the board shows what each number of hits pays for your picks and risk. Low risk pays small amounts often; High pays nothing for most hit counts but a lot for the rare big ones. Every risk level returns the same over many bets: about 99 %. Auto mode places bets for you, with on-win and on-loss bet changes and stop-on-profit and loss limits.",
         h("h3", {}, "Provably fair"), "Before you play you see a fingerprint (hash) of the casino's secret seed. You can set your own seed too. When you change seeds the old secret is revealed, and anyone can recompute every drop made with it in the Provably Fair window."));
     }
     return [seasonClock(), punchCard(), feature(), room()];
@@ -726,17 +740,33 @@ function odds(n) {
 
 // ================================================================ fairness
 
-/** The same maths as the server (src/casino/fair.ts), so anyone can check a drop. */
-export async function verifyPath(serverSeed, clientSeed, nonce, rows) {
+/** The same maths as the server (src/casino/fair.ts): `count` numbers in [0, 1) from the seeds. */
+async function fairFloats(serverSeed, clientSeed, nonce, count) {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(serverSeed), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const floats = [];
-  for (let round = 0; floats.length < rows; round++) {
+  for (let round = 0; floats.length < count; round++) {
     const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${clientSeed}:${nonce}:${round}`)));
-    for (let i = 0; i + 4 <= bytes.length && floats.length < rows; i += 4) {
+    for (let i = 0; i + 4 <= bytes.length && floats.length < count; i += 4) {
       floats.push(bytes[i] / 256 + bytes[i + 1] / 256 ** 2 + bytes[i + 2] / 256 ** 3 + bytes[i + 3] / 256 ** 4);
     }
   }
-  return floats.map((f) => (f < 0.5 ? 0 : 1));
+  return floats;
+}
+
+/** A Plinkko drop's path, so anyone can check it. */
+export async function verifyPath(serverSeed, clientSeed, nonce, rows) {
+  return (await fairFloats(serverSeed, clientSeed, nonce, rows)).map((f) => (f < 0.5 ? 0 : 1));
+}
+
+/** A Keno draw, as src/casino/keno.ts makes it: a partial Fisher-Yates shuffle of 1-40, one float per ball. */
+export async function verifyKenoDraw(serverSeed, clientSeed, nonce) {
+  const f = await fairFloats(serverSeed, clientSeed, nonce, 10);
+  const pool = Array.from({ length: 40 }, (_, i) => i + 1);
+  for (let i = 0; i < 10; i++) {
+    const j = i + Math.floor(f[i] * (40 - i));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, 10);
 }
 
 async function sha256Hex(text) {
@@ -762,31 +792,46 @@ export function createFairness({ os, onSignedOut }) {
     nonce: h("input", { type: "number", min: 0, value: 0, "aria-label": "Nonce" }),
     rows: h("select", { "aria-label": "Rows" }, Array.from({ length: 9 }, (_, i) => h("option", { value: 8 + i }, String(8 + i)))),
     risk: h("select", { "aria-label": "Risk" }, RISKS.map(([val, l]) => h("option", { value: val }, l))),
+    game: h("select", { "aria-label": "Game" }, [["plinkko", "Plinkko"], ["keno", "Keno"]].map(([val, l]) => h("option", { value: val }, l))),
+    picks: h("input", { type: "text", "aria-label": "Your numbers", placeholder: "e.g. 3, 9, 14, 22", style: "width:100%" }),
+    kenoRisk: h("select", { "aria-label": "Keno risk" }, KENO_RISKS.map(([val, l]) => h("option", { value: val }, l))),
   };
   const out = h("div", { class: "out" }, "Fill in a revealed server seed and press Verify.");
   const minesBox = createMinesVerifier();
   let tables = null;
+  let keno = null;
+  const rowsRow = h("div", { class: "row" }, "Rows / risk:", h("div", { style: "display:flex;gap:4px" }, v.rows, v.risk));
+  const kenoRow = h("div", {}, h("div", { class: "row" }, "Your numbers:", v.picks), h("div", { class: "row" }, "Risk:", v.kenoRisk));
+  const showGame = () => {
+    rowsRow.hidden = v.game.value !== "plinkko";
+    kenoRow.hidden = v.game.value !== "keno";
+  };
+  v.game.addEventListener("change", showGame);
+  showGame();
 
   const el = h("div", { class: "pc dialog" },
-    h("p", { style: "margin:0 0 6px" }, "Every drop comes from these seeds. Change seeds to reveal the old server seed, then check any drop made with it."),
+    h("p", { style: "margin:0 0 6px" }, "Every bet comes from these seeds. Change seeds to reveal the old server seed, then check any bet made with it."),
     h("div", { class: "row" }, "Server hash:", hash),
     h("div", { class: "row" }, "Client seed:", client),
     h("div", { class: "row" }, "Next nonce:", nonceEl),
     h("div", { style: "display:flex;gap:6px;justify-content:flex-end;margin-top:6px" },
       h("button", { class: "btn23", type: "button", onclick: rotate }, "Change Seeds")),
     revealed,
-    h("fieldset", { class: "kit" }, h("legend", {}, "Verify a drop"),
+    h("fieldset", { class: "kit" }, h("legend", {}, "Verify a Plinkko drop or Keno draw"),
+      h("div", { class: "row" }, "Game:", v.game),
       h("div", { class: "row" }, "Server seed:", v.server),
       h("div", { class: "row" }, "Client seed:", v.client),
       h("div", { class: "row" }, "Nonce:", v.nonce),
-      h("div", { class: "row" }, "Rows / risk:", h("div", { style: "display:flex;gap:4px" }, v.rows, v.risk)),
+      rowsRow,
+      kenoRow,
       h("div", { style: "display:flex;justify-content:flex-end" }, h("button", { class: "btn23", type: "button", onclick: verify }, "Verify")),
       out),
     minesBox.el);
 
   async function load() {
     try {
-      const [s, p] = await Promise.all([api("/api/casino/seeds"), api("/api/casino/plinkko")]);
+      const [s, p, k] = await Promise.all([api("/api/casino/seeds"), api("/api/casino/plinkko"), api("/api/casino/keno").catch(() => null)]);
+      keno = k;
       hash.textContent = s.serverHash;
       client.value = s.clientSeed;
       nonceEl.textContent = String(s.nonce);
@@ -806,7 +851,7 @@ export function createFairness({ os, onSignedOut }) {
           h("div", { class: "row" }, "Server seed:", h("div", { class: "mono" }, r.revealed.serverSeed)),
           h("div", { class: "row" }, "Its hash:", h("div", { class: "mono" }, r.revealed.serverHash)),
           h("div", { class: "row" }, "Client seed:", h("div", { class: "mono" }, r.revealed.clientSeed)),
-          h("div", {}, matches ? "✔ The seed matches the hash you were shown." : "✖ The seed does not match its hash!", ` ${r.revealed.bets} drops were made with it.`)));
+          h("div", {}, matches ? "✔ The seed matches the hash you were shown." : "✖ The seed does not match its hash!", ` ${r.revealed.bets} bets were made with it.`)));
         v.server.value = r.revealed.serverSeed;
         v.client.value = r.revealed.clientSeed;
         minesBox.seeds(r.revealed.serverSeed, r.revealed.clientSeed);
@@ -814,6 +859,7 @@ export function createFairness({ os, onSignedOut }) {
       await load();
       shared.plinkko?.refresh();
       window.dispatchEvent(new CustomEvent("pc:seeds"));
+      shared.keno?.refresh();
     } catch (error) {
       if (error.status === 401) return onSignedOut();
       os.balloon("Provably Fair", error.message);
@@ -824,6 +870,7 @@ export function createFairness({ os, onSignedOut }) {
     sound.click();
     const serverSeed = v.server.value.trim();
     if (!serverSeed) return void (out.textContent = "The server seed is shown here only after you change seeds.");
+    if (v.game.value === "keno") return verifyKeno(serverSeed);
     const rows = Number(v.rows.value);
     const path = await verifyPath(serverSeed, v.client.value.trim(), Number(v.nonce.value), rows);
     const slot = path.reduce((a, b) => a + b, 0);
@@ -839,6 +886,30 @@ export function createFairness({ os, onSignedOut }) {
       same ? h("div", {}, b.detail.slot === slot ? `✔ Same slot as the casino's result (${exact(b.multiplierBp)}).` : "✖ Different slot from the casino's result!") : null);
   }
 
+  /** Repeats a Keno draw from the seeds, counts the hits, and compares it with the casino's result. */
+  async function verifyKeno(serverSeed) {
+    const clientSeed = v.client.value.trim();
+    const nonce = Number(v.nonce.value);
+    const picks = [...new Set((v.picks.value.match(/\d+/g) ?? []).map(Number).filter((n) => n >= 1 && n <= 40))].sort((a, b) => a - b);
+    const drawn = await verifyKenoDraw(serverSeed, clientSeed, nonce);
+    const hits = drawn.filter((n) => picks.includes(n));
+    const table = picks.length ? keno?.tables?.[v.kenoRisk.value]?.[picks.length] : null;
+    const b = shared.verify;
+    const same = b && b.game === "keno" && clientSeed === b.clientSeed && nonce === b.nonce;
+    const hashOk = same && (await sha256Hex(serverSeed)) === b.serverHash;
+    const drawnOk = same && drawn.join(",") === b.detail.drawn.join(",");
+    fill(out,
+      h("div", {}, "Drawn, in order: ", h("span", { class: "mono" }, drawn.join(", "))),
+      picks.length
+        ? h("div", {}, `Your numbers: ${picks.join(", ")}. Hits: ${hits.length ? hits.join(", ") : "none"} (${hits.length} of ${picks.length})`,
+          table ? `, which pays ${exact(table[hits.length])} at today's house edge.` : ".")
+        : h("div", {}, "Fill in your numbers to count the hits."),
+      same ? h("div", {}, hashOk ? "✔ Server seed matches the hash shown when you played." : "✖ Server seed doesn't match that bet's hash.") : null,
+      same ? h("div", {}, drawnOk
+        ? `✔ Same draw as the casino's result: ${b.detail.hits.length} hit${b.detail.hits.length === 1 ? "" : "s"}, paying ${exact(b.multiplierBp)} at that bet's ${pctBp(b.houseEdgeBp)} house edge.`
+        : "✖ Different draw from the casino's result!") : null);
+  }
+
   const prefill = () => {
     const b = shared.verify;
     if (!b) return;
@@ -846,8 +917,15 @@ export function createFairness({ os, onSignedOut }) {
     v.server.value = b.serverSeed ?? "";
     v.client.value = b.clientSeed;
     v.nonce.value = String(b.nonce);
-    v.rows.value = String(b.detail.rows);
-    v.risk.value = b.detail.risk;
+    v.game.value = b.game === "keno" ? "keno" : "plinkko";
+    showGame();
+    if (b.game === "keno") {
+      v.picks.value = b.detail.picks.join(", ");
+      v.kenoRisk.value = b.detail.risk;
+    } else {
+      v.rows.value = String(b.detail.rows);
+      v.risk.value = b.detail.risk;
+    }
     if (b.serverSeed) void verify();
     else out.textContent = "This bet's server seed is still secret. Change seeds above to reveal it, then verify.";
   };
@@ -892,13 +970,15 @@ export function createHistory({ os, onSignedOut }) {
         h("td", { class: "n" }, num(b.amount)),
         h("td", {}, b.game === "mines"
           ? `Mines ${b.detail.mines} · ${b.detail.outcome === "bust" ? "hit a mine" : `${b.detail.revealed.length} safe`}`
-          : `Plinkko ${b.detail.rows} · ${b.detail.risk}`),
+          : b.game === "keno"
+            ? `Keno · ${b.detail.hits.length}/${b.detail.picks.length} hits · ${b.detail.risk}`
+            : `Plinkko ${b.detail.rows} · ${b.detail.risk}`),
         h("td", { title: exact(b.multiplierBp) }, b.game === "mines" ? minesMult(b.multiplierBp) : shortMultiplier(b.multiplierBp)),
         h("td", { class: "n won", title: bonus ? [bonus.vipBp ? `${bonus.vip} +${pctBp(bonus.vipBp)}` : "", bonus.fullCardBp ? `Full card +${pctBp(bonus.fullCardBp)}` : ""].filter(Boolean).join(", ") : "" }, b.bonus ? `+${num(b.bonus)}` : ""),
         h("td", { class: `n ${net >= 0 ? "won" : "lost"}` }, `${net >= 0 ? "+" : "−"}${num(Math.abs(net))}`),
         h("td", {}, h("button", { class: "link", type: "button", onclick: () => verifyBet(os, b) }, "Verify"))));
     }
-    if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 7 }, "No bets yet. Go play Plinkko or Mines!")));
+    if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 7 }, "No bets yet. Go play Plinkko, Mines or Keno!")));
   }
   const unwatch = watchTheme();
   void load(false);
@@ -906,6 +986,22 @@ export function createHistory({ os, onSignedOut }) {
 }
 
 // ================================================================ art
+
+function kenoArt() {
+  const s = svgEl("svg", { width: 120, height: 76 });
+  const hits = new Set([3, 9, 12]);
+  const picks = new Set([3, 6, 9, 12, 14]);
+  for (let i = 0; i < 16; i++) {
+    const x = 6 + (i % 8) * 14;
+    const y = 8 + Math.floor(i / 8) * 20;
+    const fill = hits.has(i) ? "#2f962f" : picks.has(i) ? "#ffd700" : i === 1 || i === 10 ? "#000" : "#ece9d8";
+    s.append(svgEl("rect", { x, y, width: 12, height: 16, rx: 2, fill, stroke: hits.has(i) ? "#ffd700" : "#7f9db9" }));
+  }
+  const t = svgEl("text", { x: 60, y: 68, "text-anchor": "middle", fill: "#ffd700", "font-size": 14, "font-weight": "bold", "font-family": "Arial Black, Tahoma" });
+  t.textContent = "KENO";
+  s.append(t);
+  return s;
+}
 
 function plinkkoArt() {
   const s = svgEl("svg", { width: 120, height: 80 });

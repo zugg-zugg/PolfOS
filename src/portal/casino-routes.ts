@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Casino, CASINO_SETTINGS, type CasinoSetting, CasinoError, THEMES } from "../casino/casino.ts";
 import { RISKS } from "../casino/plinkko.ts";
 import type { Store } from "../core/store.ts";
+import { kenoRoutes } from "./keno-routes.ts";
 import { HttpError, type PortalHandler, parse, readJson } from "./server.ts";
 
 const HISTORY_PAGE = 50;
@@ -151,7 +152,7 @@ export function casinoRoutes(o: { casino: Casino; store: Store; now: () => numbe
     "POST /api/admin/casino/season/end": async ({ req, viewer }) => {
       parse(Bodies.confirm, await readJson(req));
       const r = casino.endSeason(viewer.userId);
-      o.store.logAdmin(viewer.userId, viewer.name, "casino season end", JSON.stringify({ id: r.season.id, name: r.season.name, winner: r.season.winnerName, balance: r.season.winnerBalance }), o.now());
+      o.store.logAdmin(viewer.userId, viewer.name, "casino season end", JSON.stringify({ id: r.season.id, name: r.season.name, winner: r.season.winnerName, winners: r.season.winners, balance: r.season.winnerBalance }), o.now());
       return r;
     },
 
@@ -173,6 +174,8 @@ export function casinoRoutes(o: { casino: Casino; store: Store; now: () => numbe
     /** For a monitoring collector: events after an ID, oldest first. Page with the last ID seen. */
     "GET /api/admin/casino/events": ({ url }) =>
       casino.events(Number(url.searchParams.get("after")) || 0, Math.min(EVENTS_PAGE, Number(url.searchParams.get("limit")) || EVENTS_PAGE)),
+
+    ...kenoRoutes(o),
   };
   return Object.fromEntries(Object.entries(routes).map(([k, fn]) => [k, wrap(fn)]));
 }

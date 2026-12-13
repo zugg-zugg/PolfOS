@@ -222,6 +222,18 @@ export const land = (multiplier) =>
     run.forEach((f, i) => note(f, i * 0.08, 0.5, { type: "square", volume: multiplier >= 10 ? 0.12 : 0.08, attack: 0.005, bus: casinoBus }));
   });
 
+/** Keno: a soft tick for each drawn ball, climbing a little as the draw goes on. */
+export const kenoTick = (ball = 0) =>
+  casino(() => note(620 + ball * 30, 0, 0.06, { type: "triangle", volume: 0.1, attack: 0.002, bus: casinoBus }));
+
+/** Keno: a bell-like chime when a ball hits one of your numbers, higher with each hit. */
+export const kenoHit = (hit = 1) =>
+  casino(() => {
+    const f = [659.25, 783.99, 880, 1046.5, 1174.66, 1318.51, 1567.98, 1760, 2093, 2349.32][Math.min(9, Math.max(0, hit - 1))];
+    note(f, 0, 0.45, { type: "sine", volume: 0.14, attack: 0.004, bus: casinoBus });
+    note(f * 2, 0.01, 0.25, { type: "sine", volume: 0.04, attack: 0.004, bus: casinoBus });
+  });
+
 export const coins = () =>
   casino(() => [1567.98, 2093, 1567.98, 2637].forEach((f, i) => note(f, i * 0.06, 0.18, { type: "square", volume: 0.06, attack: 0.002, bus: casinoBus })));
 

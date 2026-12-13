@@ -15,7 +15,6 @@ import { type CasinoStore, InsufficientFunds, type Seed } from "./store.ts";
 export const MINES_SETTINGS = {
   /** 1 = open, 0 = closed to new rounds (open rounds can still be finished). */
   enabled: { default: 1, min: 0, max: 1 },
-  houseEdgeBp: { default: 100, min: 0, max: 1000 },
   minMines: { default: MIN_MINES, min: MIN_MINES, max: MAX_MINES },
   maxMines: { default: MAX_MINES, min: MIN_MINES, max: MAX_MINES },
   /** What the mines picker starts on. */
@@ -24,9 +23,9 @@ export const MINES_SETTINGS = {
   minBet: { default: 0, min: 0, max: 1e12 },
   /** 0 = off. */
   maxBet: { default: 0, min: 0, max: 1e12 },
-  /** Largest payout of one round. 0 = off. Reaching it cashes the round out. */
+  /** Largest payout of one round. 0 = off. Reaching it cashes the round out. Locked on each round when it starts. */
   maxPayout: { default: 0, min: 0, max: 1e12 },
-  /** Highest multiplier paid, in whole x. 0 = off. Reaching it cashes the round out. */
+  /** Highest multiplier paid, in whole x. 0 = off. Reaching it cashes the round out. Locked on each round when it starts. */
   maxMultiplier: { default: 0, min: 0, max: 1e8 },
   /** A round with no action for this long is settled for the player. 0 = never. */
   staleMinutes: { default: 60, min: 0, max: 7 * 24 * 60 },
@@ -56,7 +55,11 @@ export interface Round {
   mines: number;
   seedId: number;
   nonce: number;
+  /** The casino-wide house edge when the round started. */
   houseEdgeBp: number;
+  /** The caps when the round started (0 = off), so changing settings never changes an open round. */
+  maxMultiplier: number;
+  maxPayout: number;
   /** Tiles turned, in order. */
   revealed: number[];
   status: RoundStatus;
@@ -143,26 +146,33 @@ export class MinesGame {
     this.#emit([[`settings.mines.${key}`, adminId, { game: "mines", key, before, after: next }]]);
   }
 
+  /** The max payout a new round gets: the lower of Mines' own and the casino-wide one, as for every bet. 0 = off. */
+  maxPayout(): number {
+    const caps = [this.setting("maxPayout"), this.#casino.setting("maxPayout")].filter((x) => x > 0);
+    return caps.length ? Math.min(...caps) : 0;
+  }
+
   /** What the game window needs: the rules, the multipliers at today's edge, and the player's open round. */
   state(userId: string) {
     this.#casino.tick(); // a season past its end time ends first (and settles open rounds)
     this.sweepStale();
     const s = this.settings();
+    const edge = this.#casino.houseEdgeBp();
     const open = this.openRound(userId);
     return {
       enabled: s.enabled === 1,
-      houseEdgeBp: s.houseEdgeBp,
+      houseEdgeBp: edge,
       minMines: s.minMines,
       maxMines: s.maxMines,
       defaultMines: Math.min(s.maxMines, Math.max(s.minMines, s.defaultMines)),
       minBet: s.minBet,
       maxBet: s.maxBet,
-      maxPayout: s.maxPayout,
+      maxPayout: this.maxPayout(),
       maxMultiplier: s.maxMultiplier,
       staleMinutes: s.staleMinutes,
       autoBet: s.autoBet === 1,
       maxAutoRounds: s.maxAutoRounds,
-      tables: Object.fromEntries(Array.from({ length: MAX_MINES }, (_, i) => [i + 1, multiplierTable(i + 1, s.houseEdgeBp)])),
+      tables: Object.fromEntries(Array.from({ length: MAX_MINES }, (_, i) => [i + 1, multiplierTable(i + 1, edge)])),
       balance: this.#store.balance(userId),
       seeds: this.#casino.seeds(userId),
       bonus: this.#casino.winBonus(userId),
@@ -361,16 +371,19 @@ export class MinesGame {
 
   #begin(userId: string, input: { amount: number; mines: number }, auto: boolean, requestId: string, ctx: Context, t: number, pending: Pending[]): Round {
     const seed = this.#store.activeSeed(userId)!;
-    const edge = this.setting("houseEdgeBp");
+    // The casino-wide edge and the caps are locked on the round now: changing them later never changes it.
+    const edge = this.#casino.houseEdgeBp();
+    const maxMultiplier = this.setting("maxMultiplier");
+    const maxPayout = this.maxPayout();
     const before = this.#store.balance(userId);
     const nonce = this.#store.takeNonce(seed.id);
     const id = Number(
       this.#store.db
         .prepare(
-          `INSERT INTO mines_rounds (user_id, amount, mines, seed_id, nonce, house_edge_bp, status, auto, request_id, ip, started_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`,
+          `INSERT INTO mines_rounds (user_id, amount, mines, seed_id, nonce, house_edge_bp, max_multiplier, max_payout, status, auto, request_id, ip, started_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ?)`,
         )
-        .run(userId, input.amount, input.mines, seed.id, nonce, edge, auto ? 1 : 0, requestId, ctx.ip ?? null, t, t).lastInsertRowid,
+        .run(userId, input.amount, input.mines, seed.id, nonce, edge, maxMultiplier, maxPayout, auto ? 1 : 0, requestId, ctx.ip ?? null, t, t).lastInsertRowid,
     );
     const after = this.#store.move(userId, -input.amount, "bet", `mines:${id}`, t);
     const round = this.round(id)!;
@@ -408,17 +421,17 @@ export class MinesGame {
     return this.#view(next);
   }
 
-  /** The multiplier and payout after `safe` tiles, with the admin caps applied. */
-  #pay(round: Pick<Round, "amount" | "mines" | "houseEdgeBp">, safe: number) {
+  /** The multiplier and payout after `safe` tiles, with the caps locked on the round. */
+  #pay(round: Pick<Round, "amount" | "mines" | "houseEdgeBp" | "maxMultiplier" | "maxPayout">, safe: number) {
     let bp = multiplierBp(round.mines, safe, round.houseEdgeBp);
     let capped = false;
-    const capX = this.setting("maxMultiplier");
+    const capX = round.maxMultiplier;
     if (capX > 0 && bp >= capX * BP) {
       bp = capX * BP;
       capped = true;
     }
     let payout = payoutFor(round.amount, bp);
-    const max = this.setting("maxPayout");
+    const max = round.maxPayout;
     if (max > 0 && payout >= max) {
       payout = max;
       capped = true;
@@ -449,8 +462,7 @@ export class MinesGame {
     const vip = vipLevel(p?.xp ?? 0, vipLevels(cs));
     const fullCardBp = p?.bonusUntil != null && p.bonusUntil > t ? cs.fullCardBonusBp : 0;
     let bonus = bonusOn(payout - round.amount, vip.bonusBp + fullCardBp);
-    const maxPayout = this.setting("maxPayout");
-    if (maxPayout > 0) bonus = Math.min(bonus, Math.max(0, maxPayout - payout));
+    if (round.maxPayout > 0) bonus = Math.min(bonus, Math.max(0, round.maxPayout - payout));
     const bonusDetail = bonus > 0 ? { amount: bonus, vip: vip.level, vipBp: vip.bonusBp, fullCardBp } : null;
     if (bonus > 0) after = this.#store.move(round.userId, bonus, "bonus", `mines:${round.id}`, t);
     const bet = this.#store.addBet({
@@ -517,6 +529,10 @@ export class MinesGame {
       revealed: r.revealed,
       status: r.status,
       nonce: r.nonce,
+      /** Locked when the round started. */
+      houseEdgeBp: r.houseEdgeBp,
+      maxMultiplier: r.maxMultiplier,
+      maxPayout: r.maxPayout,
       multiplierBp: now?.bp ?? null,
       payout: now?.payout ?? null,
       nextMultiplierBp: next?.bp ?? null,
@@ -534,6 +550,7 @@ export class MinesGame {
     return {
       game: "mines", roundId: r.id, amount: r.amount, mines: r.mines, auto: r.auto,
       seedId: seed.id, serverHash: seed.serverHash, clientSeed: seed.clientSeed, nonce: r.nonce, houseEdgeBp: r.houseEdgeBp,
+      maxMultiplier: r.maxMultiplier, maxPayout: r.maxPayout,
     };
   }
 
@@ -583,12 +600,19 @@ export class MinesGame {
     return (
       this.#store.db
         .prepare(
-          `SELECT id, user_id AS userId, amount, mines, seed_id AS seedId, nonce, house_edge_bp AS houseEdgeBp, revealed, status, auto,
+          `SELECT id, user_id AS userId, amount, mines, seed_id AS seedId, nonce, house_edge_bp AS houseEdgeBp, max_multiplier AS maxMultiplier, max_payout AS maxPayout, revealed, status, auto,
                   request_id AS requestId, ip, bet_id AS betId, started_at AS startedAt, updated_at AS updatedAt, ended_at AS endedAt
            FROM mines_rounds ${rest}`,
         )
-        .all(...args) as (Omit<Round, "revealed" | "auto"> & { revealed: string; auto: number })[]
-    ).map((r) => ({ ...r, revealed: JSON.parse(r.revealed), auto: r.auto === 1 }));
+        .all(...args) as (Omit<Round, "revealed" | "auto" | "maxMultiplier" | "maxPayout"> & { revealed: string; auto: number; maxMultiplier: number | null; maxPayout: number | null })[]
+    ).map((r) => ({
+      ...r,
+      // Rounds opened before the caps were locked (no value stored) use today's settings.
+      maxMultiplier: r.maxMultiplier ?? this.setting("maxMultiplier"),
+      maxPayout: r.maxPayout ?? this.setting("maxPayout"),
+      revealed: JSON.parse(r.revealed),
+      auto: r.auto === 1,
+    }));
   }
 
   /** Every event goes to the database and to the log, with the same fields (as in casino.ts). */

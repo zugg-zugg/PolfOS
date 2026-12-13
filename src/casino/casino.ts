@@ -26,7 +26,7 @@ export const DEFAULT_REMINDER_HOURS = [7 * 24, 24, 12];
 /** Settings admins change in the Control Panel, with their defaults. */
 export const CASINO_SETTINGS = {
   houseEdgeBp: { default: DEFAULT_HOUSE_EDGE_BP, min: 0, max: MAX_HOUSE_EDGE_BP },
-  /** Largest payout one drop may pay, bonuses included. 0 = no limit (off). */
+  /** Largest payout one bet may pay (any game), bonuses included. 0 = no limit (off). */
   maxPayout: { default: 0, min: 0, max: 1e12 },
   /** Chips each player starts the season with (and new players get when they join mid-season). */
   startingCredits: { default: 20_000, min: 0, max: 1e12 },
@@ -349,6 +349,9 @@ export class Casino {
       reason,
       players: standings.length,
       winner: season.winnerId ? { userId: season.winnerId, name: season.winnerName, balance: season.winnerBalance } : null,
+      // A tie for the most chips shares the win: every one of them is a winner.
+      winners: season.winners.map((w) => ({ ...w, balance: season.winnerBalance })),
+      tied: season.winners.length > 1,
       top: standings.slice(0, 10),
     });
     return { season, standings: standings.slice(0, 100) };
@@ -473,7 +476,7 @@ export class Casino {
       vipLevels: levels,
       season: season ? { name: season.name, startsAt: season.startsAt, endsAt: season.endsAt, startingCredits: season.startingCredits } : null,
       nextSeason: next ? { name: next.name, startsAt: next.startsAt, endsAt: next.endsAt, startingCredits: next.startingCredits } : null,
-      lastSeason: last ? { id: last.id, name: last.name, endedAt: last.endedAt, winnerName: last.winnerName, winnerBalance: last.winnerBalance } : null,
+      lastSeason: last ? { id: last.id, name: last.name, endedAt: last.endedAt, winnerName: last.winnerName, winnerBalance: last.winnerBalance, winners: last.winners } : null,
       reminder: this.#reminder(season, t),
       reminderHours: this.reminderHours(),
       richest: this.#store.richest(20),
@@ -767,6 +770,123 @@ export class Casino {
       for (let rows = MIN_ROWS; rows <= MAX_ROWS; rows++) tables[risk][rows] = payoutTable(rows, risk, edge);
     }
     return { houseEdgeBp: edge, tables };
+  }
+
+  // ---- for games kept in their own files (keno.ts) ----
+
+  /** A setting a game keeps in the casino's settings table (undefined = default). */
+  gameSetting(key: string): unknown {
+    return this.#store.setting(key);
+  }
+
+  /** Saves a game's setting and records the change like any other setting. */
+  saveGameSetting(adminId: string, key: string, before: unknown, after: unknown): void {
+    this.#store.setSetting(key, after);
+    this.#event(`settings.${key}`, adminId, { key, before, after });
+  }
+
+  /** Refuses a bet: a `bet.rejected` event with the reason, then the error for the player. */
+  rejectBet(userId: string, game: string, status: number, message: string, reason: string, fields: Record<string, unknown>, context: { requestId?: string; ip?: string } = {}): never {
+    this.#event("bet.rejected", userId, { game, requestId: context.requestId, reason, ...fields, ip: context.ip });
+    throw new CasinoError(status, message);
+  }
+
+  /**
+   * Takes a bet and settles it in one transaction, under the same rules as a
+   * Plinkko drop: a running season, at most 10 bets a second, never below zero,
+   * the max payout, VIP and full-card bonuses as their own ledger line, and the
+   * same `bet.settled` / `bet.bonus` / `bet.rejected` / `bet.error` events.
+   * `outcome` gets the seeds and nonce and must be pure, so the bet verifies.
+   * Its `log` fields go in `bet.settled`, and `detail` is stored on the bet.
+   */
+  settleBet<R>(
+    userId: string,
+    bet: { game: string; amount: number; houseEdgeBp: number; maxPayout: number; fields: Record<string, unknown> },
+    outcome: (seeds: { serverSeed: string; clientSeed: string; nonce: number }) => {
+      multiplierBp: number;
+      payout: number;
+      result: R;
+      detail: Record<string, unknown>;
+      log: Record<string, unknown>;
+    },
+    context: { requestId?: string; ip?: string } = {},
+  ): Bet & { result: R } {
+    const requestId = context.requestId ?? randomUUID();
+    const ctx = { requestId, ip: context.ip };
+    const t = this.#now();
+    const { game, amount } = bet;
+    const reject = (status: number, message: string, reason: string) => this.rejectBet(userId, game, status, message, reason, bet.fields, ctx);
+    if (!Number.isSafeInteger(amount) || amount < 1) reject(400, "Bet a whole number of credits, 1 or more.", "amount");
+    this.tick();
+    if (!this.#store.activeSeason()) reject(409, "This season is over. The next one starts soon!", "season");
+    if (this.#tooFast(userId, t)) reject(429, "Slow down: too many bets at once.", "rate");
+
+    const s = this.settings();
+    this.#activeSeed(userId);
+    try {
+      const r = this.#store.tx(() => {
+        const seed = this.#store.activeSeed(userId)!;
+        const before = this.#store.balance(userId);
+        this.#store.move(userId, -amount, "bet", `${game}:${requestId}`, t);
+        const nonce = this.#store.takeNonce(seed.id);
+        const o = outcome({ serverSeed: seed.serverSeed, clientSeed: seed.clientSeed, nonce });
+        const cap = bet.maxPayout;
+        const capped = cap > 0 && o.payout > cap;
+        const payout = capped ? cap : o.payout;
+        let after = payout > 0 ? this.#store.move(userId, payout, "payout", `${game}:${requestId}`, t) : before - amount;
+        const p = this.#store.player(userId);
+        const vip = vipLevel(p?.xp ?? 0, vipLevels(s));
+        const fullCardBp = p?.bonusUntil != null && p.bonusUntil > t ? s.fullCardBonusBp : 0;
+        let bonus = bonusOn(payout - amount, vip.bonusBp + fullCardBp);
+        if (cap > 0) bonus = Math.min(bonus, Math.max(0, cap - payout));
+        const bonusDetail = bonus > 0 ? { amount: bonus, vip: vip.level, vipBp: vip.bonusBp, fullCardBp } : null;
+        if (bonus > 0) after = this.#store.move(userId, bonus, "bonus", `${game}:${requestId}`, t);
+        const saved = this.#store.addBet({
+          userId,
+          game,
+          amount,
+          payout,
+          multiplierBp: o.multiplierBp,
+          detail: { ...o.detail, ...(capped ? { cappedAt: cap } : {}), ...(bonusDetail ? { bonus: bonusDetail } : {}) },
+          seedId: seed.id,
+          nonce,
+          houseEdgeBp: bet.houseEdgeBp,
+          bonus,
+          balanceAfter: after,
+          at: t,
+        });
+        return { saved, o, payout, before, seed, capped, bonusDetail };
+      });
+      this.#event("bet.settled", userId, {
+        game,
+        requestId,
+        betId: r.saved.id,
+        amount,
+        ...r.o.log,
+        multiplierBp: r.o.multiplierBp,
+        payout: r.payout,
+        bonus: r.saved.bonus,
+        bonusVip: r.bonusDetail?.vip ?? null,
+        bonusVipBp: r.bonusDetail?.vipBp ?? 0,
+        bonusFullCardBp: r.bonusDetail?.fullCardBp ?? 0,
+        net: r.payout + r.saved.bonus - amount,
+        balanceBefore: r.before,
+        balanceAfter: r.saved.balanceAfter,
+        seedId: r.seed.id,
+        serverHash: r.seed.serverHash,
+        clientSeed: r.seed.clientSeed,
+        nonce: r.saved.nonce,
+        houseEdgeBp: bet.houseEdgeBp,
+        capped: r.capped,
+        ip: context.ip,
+      });
+      if (r.bonusDetail) this.#event("bet.bonus", userId, { game, requestId, betId: r.saved.id, profit: r.payout - amount, ...r.bonusDetail });
+      return { ...r.saved, result: r.o.result };
+    } catch (error) {
+      if (error instanceof InsufficientFunds) return reject(409, "Not enough credits.", "funds");
+      this.#event("bet.error", userId, { game, requestId, error: (error as Error).message, ...bet.fields });
+      throw error;
+    }
   }
 
   #activeSeed(userId: string) {

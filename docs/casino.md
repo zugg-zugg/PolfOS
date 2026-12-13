@@ -1,7 +1,7 @@
 # Polfwack Casino
 
 A desktop app on the watch portal (PolfOS): **Polfwack Casino** opens the lobby, and from there
-**Plinkko**, the first game. Players are the portal's viewers, so the casino uses their Discord
+**Plinkko** and **Keno**. Players are the portal's viewers, so the casino uses their Discord
 name and picture. Screens: `docs/casino-screens/`. Design references: `docs/casino-previews/`.
 
 ## Pieces
@@ -10,14 +10,17 @@ name and picture. Screens: `docs/casino-screens/`. Design references: `docs/casi
 |---|---|
 | `src/casino/fair.ts` | Provably fair randomness: HMAC-SHA256(serverSeed, `clientSeed:nonce:round`). |
 | `src/casino/plinkko.ts` | 8-16 rows, low/medium/high risk. Our own tables, scaled to return 1 - house edge, never more. |
+| `src/casino/keno.ts` | Keno: 1-10 picks from 40, 10 drawn, Classic/Low/Medium/High risk. Tables from the exact odds; its settings and checks. |
 | `src/casino/store.ts` | The casino's own SQLite file (`CASINO_DATABASE_FILE`, default `/data/casino.db`). Ledger, bets, seeds, players, seasons, standings, events. |
 | `src/casino/casino.ts` | The rules: bets in one transaction, seeds, the punch card, VIP bonuses, seasons, themes, settings, the event log. |
 | `src/portal/casino-routes.ts` | `/api/casino/*` for players, `/api/admin/casino/*` for the Control Panel (admin role only). |
+| `src/portal/keno-routes.ts` | `/api/casino/keno` (rules, tables) and `/keno/bet`; `/api/admin/casino/keno` and `/keno/settings`. |
 | `src/portal/public/casino.js` | Lobby, Plinkko, Provably Fair, Bet History windows. `casino.css` holds the UI kit and the themes. |
 | `src/casino/mines.ts` | Mines maths: multipliers, payouts and the mine layout from the seeds. Pure, so the verifier runs it too. |
 | `src/casino/mines-game.ts` | Mines rounds on the casino's books: start, reveal, cash out, auto-bet, stale rounds, settings. See [Mines](#mines). |
 | `src/portal/mines-routes.ts` | `/api/casino/mines/*` for players, `/api/admin/casino/mines/*` for the Control Panel. |
 | `src/portal/public/mines.js`, `mines.css`, `admin-mines.js` | The Mines window, its check in the Provably Fair window, and the Control Panel's Mines section. |
+| `src/portal/public/keno.js`, `keno.css`, `keno-admin.js` | The Keno window, its look (both themes), and its Control Panel section. |
 
 ## The daily punch card
 
@@ -46,12 +49,12 @@ XP comes from punches. Default levels and bonuses:
 | Gold | 3,000 | 2 % |
 | Platinum | 7,500 | 3 % |
 
-The bonus, and the full-card bonus, are a share of the **profit** on a winning drop (payout minus
-bet). Nothing is added to a losing drop. The two add up: a Gold player with a full card gets 17 %
+The bonus, and the full-card bonus, are a share of the **profit** on a winning bet in any game
+(payout minus bet). Nothing is added to a losing bet. The two add up: a Gold player with a full card gets 17 %
 of the profit. They are paid as their own ledger line (`bonus`), stored on the bet (`bonus` column
 and `detail.bonus`), and logged in `bet.settled` (`bonus`, `bonusVip`, `bonusVipBp`,
-`bonusFullCardBp`) and in a separate `bet.bonus` event. The drop itself (path, slot, multiplier and
-payout) is not changed, so it still verifies against the seeds. When a max payout is set, it caps
+`bonusFullCardBp`) and in a separate `bet.bonus` event. The bet itself (Plinkko's path and slot,
+Keno's draw, Mines' board, the multiplier and payout) is not changed, so it still verifies against the seeds. When a max payout is set, it caps
 payout plus bonus. The Control Panel's "real edge" counts bonuses as paid out.
 
 **The house can lose on bonuses, on purpose.** With the default 1 % house edge, the edge after
@@ -66,8 +69,14 @@ from the member's `premium_since`. Both are checked at login and every 10 minute
 ## Seasons
 
 Seasons are run entirely from the Control Panel's **Seasons** tab. Whoever holds the most chips at
-the end wins (ties go to the most XP, then the name). A season can be any length: a month, a year,
-or anything else.
+the end wins. **Ties share the win**: everyone tied on the most chips is a winner (XP doesn't break
+ties). The standings give tied players the same place (1, 1, 3), and the lobby, the Seasons page, past
+seasons, the Control Panel and the `season.end` event all list every winner (stored in
+`seasons.winners`, casino migration 5; seasons that ended before keep their single winner). Nobody
+wins a season where nobody has chips. A season can be any length: a month, a year, or anything else.
+
+**Time zones.** Season times are stored as instants. Every player sees start and end times, and
+the countdown, in their own browser's time zone; admins enter them in theirs.
 
 - **Create** a season with a name, a start and an end (date and time, in the admin's time zone),
   and the starting chips. It can start **now** or at its start time. It can't overlap the current
@@ -81,7 +90,7 @@ or anything else.
 - The reset only ever runs on an admin's say-so: when they press start (after a confirmation), or
   when a season they scheduled (after a confirmation that says it will reset everyone) reaches its
   start time.
-- **At its end time a season ends by itself**: the final standings and the winner are saved, and
+- **At its end time a season ends by itself**: the final standings and the winners are saved, and
   play and punches pause. The portal checks every 30 seconds and before every bet, so it ends on
   time even with no one playing. Admins can also **stop** it early (after a confirmation).
 - With no season running and none scheduled, the Seasons tab shows a prompt to run the reset and
@@ -96,7 +105,7 @@ one shown is logged as a `season.reminder` event.
 
 **For players:** the lobby shows a countdown to the end of the season (or to the next season's
 start), and the **Seasons** tab has the current season, the time left, the standings, the next
-season, past seasons and their winners with final standings, and the rules.
+season, past seasons and their winners (all of them, on a tie) with final standings, and the rules.
 
 ## Themes
 
@@ -106,9 +115,71 @@ title bars follow the casino theme, not the desktop's own Christmas toggle. To a
 to `THEMES` in `src/casino/casino.ts` and give it rules under
 `body[data-casino-theme="<id>"]` in `casino.css`. All theme art is drawn in CSS.
 
+## Keno
+
+Pick 1 to 10 numbers from 1-40 (click them, or **Auto Pick**; **Clear Table** empties the board),
+choose a risk level, and bet. The casino draws 10 numbers; drawn numbers show as black LED tiles,
+hits turn green with a gold star. Under the board is the payout table for your number of picks and
+risk, one cell per hit count; the hit count lights up as the balls come out. The draw is revealed
+one ball at a time over 1.5 seconds (admin setting) with a tick per ball and a chime per hit, on the
+Casino channel of the volume mixer. **Instant bet** shows it all at once. Space bets.
+
+**Auto** mode: number of bets (0 = until stopped), on win and on loss (reset to the base bet, or
+increase by a percentage), stop on profit, stop on loss. Each auto bet is sent with its run ID and
+count, so the server can enforce the admin's maximum and the log shows the run.
+
+### The tables
+
+P(h hits with n picks) = C(n, h) · C(40 - n, 10 - h) / C(40, 10). For every (picks, risk) the
+table is built from those odds: risk sets the fewest hits that pay anything and the top prize (at a
+1 % edge), the steps between are a curve, and the lowest paying entry is solved so the expected
+return is exactly 1 - house edge. **No partial refunds**: a hit count that would pay under 1x pays
+nothing, and its share of the return moves to the other winning hit counts (scaled up together, so
+the curve keeps its shape; the top prize only takes it when nothing else pays). Prizes are rounded to tidy numbers, and the rounding is put back
+into the small prizes (under 10x) in whole basis points, so every table returns 1 - edge to within
+0.005 % of the bet and never more (tested at 0-10 % edges). The tops move with the edge. Payback is
+the same at every risk; risk only spreads it: Low pays small amounts often (from 3 hits of 10),
+High pays nothing for most hit counts (nothing under 6 hits of 10). Top prizes at 10 picks and 1 %:
+Classic 2,000x, Low 300x, Medium 5,000x, High 10,000x (second tier, 9 hits: 422x, 126x, 904x,
+2,528x). With 1 pick only a hit can pay, so every risk pays 3.96x; with 2 picks Medium and High both
+pay 17.16x for 2 hits. The Control Panel shows every top.
+
+### Fairness
+
+The draw is a partial Fisher-Yates shuffle of 1..40 using the first 10 floats of the same
+HMAC-SHA256(serverSeed, `clientSeed:nonce:round`) as Plinkko: for ball i, swap position i with
+i + floor(f_i · (40 - i)). Keno and Plinkko share the player's seeds and nonce. The Provably Fair
+window has a Game picker: with Keno it repeats the draw, counts the hits of the numbers you enter,
+and compares it with the casino's result; Bet History's Verify fills it in.
+
+### Keno settings (Casino tab, Keno section)
+
+| Setting | Default |
+|---|---|
+| Keno is open | on |
+| Risk levels offered | all four (at least one must stay) |
+| Picks | 1 to 10 |
+| Min bet / max bet | off / off |
+| Max payout per bet, bonuses included | off (the casino-wide cap also applies; the lower one wins) |
+| Auto-bet | allowed, no limit on bets per run |
+| Draw animation | 1,500 ms for all 10 balls |
+| Instant bet | players may use it |
+
+Keno has no edge of its own: it uses the casino-wide house edge (Casino tab, Rules), and its
+tables rescale to it. They save together (all or nothing), and each change is a `settings.keno<Name>` event and a
+"keno setting" line in the admin history. The section also shows Keno's takings for 24 hours,
+7 days, the current season and all time (bets, wagered, paid, bonuses, house won, real edge).
+
+Keno settles through the same code as every bet (`Casino.settleBet`): one transaction, the same
+ledger lines (`bet`, `payout`, `bonus`), 10 bets a second at most, never below zero, VIP and
+full-card bonuses on the profit as their own line, no play between seasons, and bet history and
+lobby stats scoped to the current season like Plinkko.
+
 ## Rules admins can change (Control Panel)
 
-- **Casino tab:** theme; house edge (default 1 %); max payout per drop (default off); the punch
+- **Casino tab:** theme; the house edge for every game (default 1 %; there are no per-game edges,
+  and old `kenoHouseEdgeBp` / `mines.houseEdgeBp` rows in the settings table are ignored); max
+  payout per bet, for every game (default off); the punch
   card (each day's chips, surprise chance and range, full-card bonus and hours, booster extra, XP per
   punch); VIP thresholds and bonuses (saved together, and each level needs more XP than the one
   below); give or take chips; takings (wagered, paid, bonuses, real edge); the books check; every
@@ -127,7 +198,12 @@ fields, `component: "casino"`, `event`, `eventId`, `user`, ... Types: `player.jo
 `season.end` (with `reason`: `time` or `admin`), `season.reminder`, `theme.change`, `settings.<key>`.
 A `bet.settled` line has the request ID, IP, amount, rows, risk, path, slot, multiplier, payout,
 bonus, net, balances before and after, seed hash, client seed, nonce, house edge and whether the max
-payout capped it. A `season.end` line has the winner and the top 10.
+payout capped it. Keno's `bet.settled` has the same fields with `picks`, `pickCount`, `risk`,
+`drawn` (in order), `hits`, `hitCount` instead of rows, path and slot, plus `autoRun` and
+`autoIndex` for auto bets. Every line has `game`. Keno's `bet.rejected` reasons: `disabled`,
+`amount`, `minBet`, `maxBet`, `picks`, `risk`, `auto`, `autoLimit`, `season`, `rate`, `funds`.
+A `season.end` line has `winners` (everyone tied on the most chips), `tied`, the first `winner`
+(for old readers) and the top 10 (with shared `place` and `winner` on each).
 
 To feed Loki and Grafana later, either:
 
@@ -171,7 +247,8 @@ seeds can't be changed (revealed) until it ends. Bet History's **Verify** opens 
 window's "Verify a Mines round" box, which redoes the draw in the browser and compares it with the
 casino's board.
 
-**Server authority.** The round lives in the `mines_rounds` table (casino migration 4). The bet is taken
+**Server authority.** The round lives in the `mines_rounds` table (casino migration 4; migration 5 adds
+the locked caps). The bet is taken
 when it starts, in one transaction with the nonce; balances can't go below zero. One open round per
 player (a unique index backs it up). Reloading or reopening the window resumes it. Tiles, cash-outs
 and starts are rate-limited per player (8 a second by default). A round becomes a row in `bets`
@@ -184,8 +261,12 @@ risk is taken on their behalf. The portal checks every minute and on every Mines
 can settle an open round the same way from the Control Panel.
 
 **Caps.** If a max multiplier or max payout is set and a round reaches it, the round is cashed out
-for the player at the cap (more tiles could only add risk). A round keeps the house edge it started
-with; the caps are read when it pays.
+for the player at the cap (more tiles could only add risk). The house edge (the casino-wide one) and
+both caps are **locked on the round when it starts** (`house_edge_bp`, `max_multiplier`,
+`max_payout`), so changing settings mid-round never changes an open round: every way it can end
+(cash-out, cleared, capped, stale, admin close, season end) pays by the locked values. The max payout
+locked is the lower of Mines' own and the casino-wide max payout per bet. Rounds opened before the
+caps were locked use the settings of the day.
 
 **Bonuses and seasons.** A winning round gets the same VIP and full-card bonuses as Plinkko: a
 share of the profit, paid as its own `bonus` ledger line (so the round still verifies) and kept
@@ -202,12 +283,11 @@ takings add a "This season" row.
 |---|---|---|
 | Game open | On | Off: no new rounds; open rounds can still be finished. |
 | Auto-bet allowed | On | |
-| House edge | 1 % | 0-10 %. Separate from Plinkko's. |
 | Fewest / most mines | 1 / 24 | |
 | Mines picked when the window opens | 3 | Clamped to the fewest/most. |
 | Min bet / max bet | Off / off | 0 = off. |
-| Max payout per round | Off | 0 = off. |
-| Max multiplier | Off | Whole ×; 0 = off. |
+| Max payout per round | Off | 0 = off. The casino-wide max payout per bet also applies; the lower wins. Locked at round start. |
+| Max multiplier | Off | Whole ×; 0 = off. Locked at round start. |
 | Stale round timeout | 60 minutes | 0 = never. |
 | Most rounds in one auto-bet run | 1,000 | |
 | Clicks per player per second | 8 | Starts, tiles and cash-outs. |
@@ -225,7 +305,7 @@ Same table and log line as the rest (`component: "casino"`). Types: `mines.start
 `bet.error`, and `settings.mines.<key>` (before and after). Round events carry `game`, `roundId`,
 `requestId`, `ip`, `amount`, `mines`, `tiles` (safe tiles turned), `revealed`, `tile`,
 `multiplierBp`, `payout`, `bonus`, `balanceBefore`, `balanceAfter`, `seedId`, `serverHash`, `clientSeed`,
-`nonce`, `houseEdgeBp` and `auto`; the ending ones add `betId`, `outcome`, `mineTiles`, `net`,
+`nonce`, `houseEdgeBp`, `maxMultiplier`, `maxPayout` (the values locked on the round) and `auto`; the ending ones add `betId`, `outcome`, `mineTiles`, `net`,
 `capped` and `durationMs`.
 
 Screens: `docs/casino-screens/mines-*.png`.

@@ -138,6 +138,12 @@ CREATE TABLE mines_rounds (
 CREATE UNIQUE INDEX mines_open_round ON mines_rounds (user_id) WHERE status = 'open';
 CREATE INDEX mines_rounds_status ON mines_rounds (status, updated_at);
 `,
+  // 5: Mines caps locked on each round at its start, and every winner of a season (ties share the win)
+  `
+ALTER TABLE mines_rounds ADD COLUMN max_multiplier INTEGER;
+ALTER TABLE mines_rounds ADD COLUMN max_payout INTEGER;
+ALTER TABLE seasons ADD COLUMN winners TEXT;
+`,
 ];
 
 export interface Player {
@@ -175,13 +181,22 @@ export interface Season {
   createdBy: string | null;
   startedBy: string | null;
   endedBy: string | null;
+  /** The first winner (kept for old readers); `winners` has everyone tied for the most chips. */
   winnerId: string | null;
+  /** Every winner's name, joined with " & " when they tied. */
   winnerName: string | null;
   winnerBalance: number | null;
+  /** Everyone who finished with the most chips: a tie shares the win. Empty when nobody had chips. */
+  winners: { userId: string; name: string }[];
 }
 
 export interface Standing {
+  /** Position in the list (unique). */
   rank: number;
+  /** Shared place: players with the same chips share it (1, 1, 3). */
+  place: number;
+  /** Finished with the most chips (and more than none). */
+  winner: boolean;
   userId: string;
   name: string;
   balance: number;
@@ -441,7 +456,7 @@ export class CasinoStore {
   richest(limit: number): { userId: string; name: string; balance: number }[] {
     return this.#all(
       `SELECT p.user_id AS userId, p.name, coalesce(w.balance, 0) AS balance FROM players p
-       LEFT JOIN wallets w ON w.user_id = p.user_id ORDER BY balance DESC, p.xp DESC, p.name COLLATE NOCASE LIMIT ?`,
+       LEFT JOIN wallets w ON w.user_id = p.user_id ORDER BY balance DESC, p.name COLLATE NOCASE LIMIT ?`,
       limit,
     );
   }
@@ -488,31 +503,36 @@ export class CasinoStore {
     this.#run("DELETE FROM seasons WHERE id = ? AND state = 'scheduled'", id);
   }
 
-  /** Ends a season with its final standings: richest first, then most XP, then by name. Call inside tx(). */
+  /**
+   * Ends a season with its final standings, richest first. Players with the same chips share a
+   * place, and everyone tied for the most chips is a winner (listed by name). Call inside tx().
+   */
   endSeason(id: number, at: number, by: string | null, reason: "time" | "admin"): Standing[] {
-    const rows = this.#all<Omit<Standing, "rank">>(
+    const rows = this.#all<Omit<Standing, "rank" | "place" | "winner">>(
       `SELECT p.user_id AS userId, p.name, coalesce(w.balance, 0) AS balance, p.xp FROM players p
-       LEFT JOIN wallets w ON w.user_id = p.user_id ORDER BY balance DESC, p.xp DESC, p.name COLLATE NOCASE, p.user_id`,
+       LEFT JOIN wallets w ON w.user_id = p.user_id ORDER BY balance DESC, p.name COLLATE NOCASE, p.user_id`,
     );
-    const standings = rows.map((r, i) => ({ rank: i + 1, ...r }));
+    const standings = withPlaces(rows.map((r, i) => ({ rank: i + 1, ...r })));
     for (const s of standings) {
       this.#run("INSERT INTO standings VALUES (?, ?, ?, ?, ?, ?)", id, s.rank, s.userId, s.name, s.balance, s.xp);
     }
-    const winner = standings[0] && standings[0].balance > 0 ? standings[0] : undefined;
+    const winners = standings.filter((s) => s.winner);
     this.#run(
-      `UPDATE seasons SET state = 'ended', ended_at = ?, ended_by = ?, end_reason = ?, winner_id = ?, winner_name = ?, winner_balance = ?
+      `UPDATE seasons SET state = 'ended', ended_at = ?, ended_by = ?, end_reason = ?, winner_id = ?, winner_name = ?, winner_balance = ?, winners = ?
        WHERE id = ?`,
-      at, by, reason, winner?.userId ?? null, winner?.name ?? null, winner?.balance ?? null, id,
+      at, by, reason, winners[0]?.userId ?? null, winners.length ? winners.map((w) => w.name).join(" & ") : null, winners[0]?.balance ?? null,
+      JSON.stringify(winners.map((w) => ({ userId: w.userId, name: w.name }))), id,
     );
     return standings;
   }
 
   standings(seasonId: number, limit: number): Standing[] {
-    return this.#all(
-      "SELECT rank, user_id AS userId, name, balance, xp FROM standings WHERE season_id = ? AND rank <= ? ORDER BY rank",
+    // Places are worked out over the whole season, so a tie at the cut-off still shows the right place.
+    const all = this.#all<Omit<Standing, "place" | "winner">>(
+      "SELECT rank, user_id AS userId, name, balance, xp FROM standings WHERE season_id = ? ORDER BY rank",
       seasonId,
-      limit,
     );
+    return withPlaces(all).slice(0, limit);
   }
 
   /** The new season's reset for everything but XP: punch cards and full-card bonuses. Call inside tx(). */
@@ -539,12 +559,17 @@ export class CasinoStore {
   }
 
   #seasons(rest: string, ...args: unknown[]): Season[] {
-    return this.#all(
+    return this.#all<Omit<Season, "winners"> & { winners: string | null }>(
       `SELECT id, name, state, starts_at AS startsAt, ends_at AS endsAt, ended_at AS endedAt, end_reason AS endReason,
-              starting_credits AS startingCredits, created_by AS createdBy, started_by AS startedBy, ended_by AS endedBy, winner_id AS winnerId, winner_name AS winnerName, winner_balance AS winnerBalance
+              starting_credits AS startingCredits, created_by AS createdBy, started_by AS startedBy, ended_by AS endedBy, winner_id AS winnerId, winner_name AS winnerName, winner_balance AS winnerBalance,
+              winners
        FROM seasons ${rest}`,
       ...args,
-    );
+    ).map((s) => ({
+      ...s,
+      // Seasons that ended before ties were shared have one winner and no list.
+      winners: s.winners ? JSON.parse(s.winners) : s.winnerId ? [{ userId: s.winnerId, name: s.winnerName ?? s.winnerId }] : [],
+    }));
   }
 
   bump(counter: string): number {
@@ -581,6 +606,15 @@ export class CasinoStore {
   setSetting(key: string, value: unknown): void {
     this.#run("INSERT INTO settings VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, JSON.stringify(value));
   }
+}
+
+/** Shared places (1, 1, 3) by chips, and who won: everyone on the most chips, if that's more than none. */
+function withPlaces<T extends { balance: number }>(rows: T[]): (T & { place: number; winner: boolean })[] {
+  const top = rows[0]?.balance ?? 0;
+  return rows.map((r, i) => {
+    const first = rows.findIndex((x) => x.balance === r.balance);
+    return { ...r, place: (first === -1 ? i : first) + 1, winner: top > 0 && r.balance === top };
+  });
 }
 
 export class InsufficientFunds extends Error {

@@ -1,0 +1,81 @@
+/* Polfwack Casino: Keno. Uses the UI kit in casino.css (.pc, .board, .below, .status); this file adds the board and its tiles. */
+
+.pc.keno .kn-board { display: flex; flex-direction: column; gap: 8px; padding: 40px 14px 10px; }
+.pc.keno .kn-board .led { font-size: 14px; }
+/* The grid keeps its 8 x 5 shape and fills whatever room the window gives it. */
+.pc.keno .kn-fit { flex: 1; min-height: 0; container-type: size; display: grid; place-items: center; }
+.pc.keno .kn-grid { width: min(100cqw, 160cqh); aspect-ratio: 8 / 5; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(5, minmax(0, 1fr));
+  gap: min(1.2cqw, 1.9cqh); }
+.pc.keno .kn-tile { position: relative; min-width: 0; min-height: 0; padding: 0; cursor: pointer; border-radius: 6px; color: #1a1a5e;
+  font: bold min(3.4cqw, 5.4cqh) Tahoma, Verdana, sans-serif;
+  background: linear-gradient(#ffffff, #e9e6d6 60%, #cfcab2); border: 1px solid #7f9db9; box-shadow: inset 0 -3px 0 #0002, 0 2px 0 #0b0b3a; }
+.pc.keno .kn-tile:hover:not(:disabled) { box-shadow: inset 0 0 0 2px #f8b636, 0 2px 0 #0b0b3a; }
+.pc.keno .kn-tile:focus-visible { outline: 2px dotted #fff; outline-offset: 2px; }
+.pc.keno .kn-tile span { position: relative; z-index: 1; }
+/* Your picks: gold chips. */
+.pc.keno .kn-tile.pick { color: #5a3a00; background: linear-gradient(#fff6b0, #ffd700 50%, #d4a200); border-color: #8a6a00; }
+/* Drawn but not yours: a dark slot with an LED number. */
+.pc.keno .kn-tile.drawn { color: var(--led); text-shadow: 0 0 6px #f00; background: #000; border-color: #404040; box-shadow: inset 0 2px 6px #000; }
+/* Hits: green felt with a gold ring and a star burst behind the number. */
+.pc.keno .kn-tile.hit { color: #fff; text-shadow: 1px 1px #063; border: 2px solid var(--gold);
+  background: linear-gradient(#4cb83a, #1f9a45 50%, #0b6623); box-shadow: 0 0 10px #ffd700, 0 2px 0 #0b0b3a; }
+.pc.keno .kn-tile.hit::before { content: ""; position: absolute; inset: 12%; background: #ffd70055;
+  clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
+.pc.keno .kn-tile.dim { opacity: .55; }
+.pc.keno .kn-tile.pop { animation: kn-pop .25s ease-out; }
+@keyframes kn-pop { 0% { transform: scale(.7); } 70% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .pc.keno .kn-tile.pop { animation: none; } }
+
+/* The payout table for your number of picks, under the board; the hit count lights up. */
+.pc.keno .kn-pays { display: flex; gap: 4px; justify-content: center; min-height: 42px; }
+.pc.keno .kn-pay { flex: 1 1 0; max-width: 96px; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 3px 2px;
+  background: #fff27a; border: 1px solid #0003; border-radius: 3px; color: #000; }
+.pc.keno .kn-pay b { font: bold 13px Tahoma; white-space: nowrap; }
+.pc.keno .kn-pay small { font: 10px Tahoma; color: #333; }
+.pc.keno .kn-pay.zero { background: #3a3a7a; border-color: #5a5aa0; color: #c8c8e8; }
+.pc.keno .kn-pay.zero small { color: #a0a0c8; }
+.pc.keno .kn-pay.on { background: var(--gold); box-shadow: 0 0 0 2px #fff, 0 0 12px #ffd700; color: #000; transform: translateY(-2px); }
+.pc.keno .kn-pay.on.zero { background: #8a8aa8; box-shadow: 0 0 0 2px #fff; }
+.pc.keno .kn-pay.on small { color: #000; }
+.pc.keno .kn-hint { align-self: center; color: #dfe4ff; font: 12px Tahoma; }
+
+/* Controls. */
+.pc.keno .kn-flex { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.pc.keno .kn-flex input { flex: 1 1 80px; width: auto; min-width: 0; }
+.pc.keno .kn-count { color: #444; margin-left: 4px; }
+.pc.keno .go { width: 100%; height: 48px; font-size: 20px; }
+.pc.keno .kn-tabs { display: flex; margin-bottom: 6px; border: 1px solid var(--field); border-radius: 3px; overflow: hidden; }
+.pc.keno .kn-tabs button { flex: 1; height: 22px; border: 0; background: linear-gradient(#fff, #ece9d8); font: 11px Tahoma; cursor: pointer; }
+.pc.keno .kn-tabs button + button { border-left: 1px solid var(--field); }
+.pc.keno .kn-tabs button.on { background: #316ac5; color: #fff; font-weight: bold; }
+.pc.keno .kn-tabs button:disabled { color: #aca899; cursor: default; }
+.pc.keno .kn-instant { display: block; margin: 5px 0 2px; }
+.pc.keno .kn-auto { margin-top: 4px; padding: 6px 8px; border: 1px solid #d0d0bf; border-radius: 4px; }
+.pc.keno .kn-auto > * { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin: 3px 0; }
+.pc.keno .kn-auto input[type="number"] { width: 56px; }
+.pc.keno .kn-auto small { color: #666; }
+.pc.keno .recent span[data-c="red"] { background: #ff2a2a; color: #fff; }
+.pc.keno .recent span[data-c="orange"] { background: #ff7a00; }
+.pc.keno .recent span[data-c="gold"] { background: #ffd700; }
+.pc.keno .recent span[data-c="pale"] { background: #fff27a; }
+.pc.keno .recent span[data-c="grey"] { background: #c8c8c8; }
+.pc.keno .below { grid-template-columns: minmax(0, 1fr) 250px; }
+
+/* Phones: the board takes the full width, the controls go underneath. */
+@media (max-width: 760px) {
+  .pc.keno { overflow-y: auto; }
+  .pc.keno .kn-board { flex: none; min-height: 0; padding: 36px 6px 8px; }
+  .pc.keno .kn-fit { flex: none; container-type: inline-size; }
+  .pc.keno .kn-grid { width: 100%; gap: 1.2cqw; }
+  .pc.keno .kn-tile { font-size: 4.2cqw; }
+  .pc.keno .kn-pays { flex-wrap: wrap; }
+  .pc.keno .kn-pay { flex-basis: 15%; }
+  .pc.keno .below { grid-template-columns: 1fr; }
+}
+
+/* Christmas: candy-cane picks and holly-green hits. */
+body[data-casino-theme="christmas"] .pc.keno .kn-tile.pick { color: #fff; text-shadow: 1px 1px #6d0f0c; border-color: #6d0f0c;
+  background: repeating-linear-gradient(135deg, #d11 0 8px, #e0453f 8px 16px); }
+body[data-casino-theme="christmas"] .pc.keno .kn-tile.hit { background: linear-gradient(#2fa652, #0f7a32 50%, #0a4a1d); }
+body[data-casino-theme="christmas"] .pc.keno .kn-pay.on { background: #fff; box-shadow: 0 0 0 2px #d11, 0 0 12px #fff; }
+body[data-casino-theme="christmas"] .pc.keno .kn-tabs button.on { background: #b3201b; }
