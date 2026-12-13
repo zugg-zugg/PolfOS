@@ -13,6 +13,7 @@ import { api, ApiError, fill, h, isPhone, reducedMotion } from "./lib.js";
 import { startMessenger } from "./messenger.js";
 import { createAdmin } from "./admin.js";
 import { createCasinoLobby, createFairness, createHistory, createPlinkko, startSeasonNotices } from "./casino.js";
+import { createMines } from "./mines.js";
 import { Snow } from "./snow.js";
 import * as sound from "./sounds.js";
 import { createTv } from "./tv.js";
@@ -274,6 +275,14 @@ const APPS = {
     size: [800, 680],
     pad: false,
     create: () => createPlinkko({ os, onSignedOut: () => signedOut() }),
+  },
+  mines: {
+    title: "Mines — Polfwack Casino",
+    icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    casino: true,
+    size: [720, 760],
+    pad: false,
+    create: () => createMines({ os, onSignedOut: () => signedOut() }),
   },
   "casino-fair": {
     title: "Provably Fair — Polfwack Casino",

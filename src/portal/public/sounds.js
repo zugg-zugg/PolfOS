@@ -224,3 +224,40 @@ export const land = (multiplier) =>
 
 export const coins = () =>
   casino(() => [1567.98, 2093, 1567.98, 2637].forEach((f, i) => note(f, i * 0.06, 0.18, { type: "square", volume: 0.06, attack: 0.002, bus: casinoBus })));
+
+// ---- Mines (casino channel) ----
+
+/** A safe tile: a bright chime that climbs a step with each one. */
+export const gem = (step = 1) =>
+  casino(() => {
+    const f = 587.33 * 2 ** (Math.min(step - 1, 24) / 12);
+    note(f, 0, 0.3, { type: "sine", volume: 0.16, attack: 0.003, bus: casinoBus });
+    note(f * 2, 0.04, 0.25, { type: "triangle", volume: 0.05, attack: 0.003, bus: casinoBus });
+  });
+
+/** A mine: a low thump that drops away, with a buzz on top. */
+export const boom = () =>
+  casino(() => {
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(180, t);
+    osc.frequency.exponentialRampToValueAtTime(38, t + 0.6);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.25, t + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    osc.connect(gain);
+    gain.connect(casinoBus);
+    osc.start(t);
+    osc.stop(t + 0.75);
+    note(55, 0, 0.6, { type: "sine", volume: 0.35, attack: 0.002, bus: casinoBus });
+  });
+
+/** Cashing out: a rising run, longer for bigger multipliers, then coins. */
+export const cashout = (multiplier = 1) =>
+  casino(() => {
+    const run = multiplier >= 10 ? [523.25, 659.25, 783.99, 1046.5, 1318.5] : [659.25, 783.99, 1046.5];
+    run.forEach((f, i) => note(f, i * 0.07, 0.4, { type: "square", volume: 0.08, attack: 0.004, bus: casinoBus }));
+    [1567.98, 2093].forEach((f, i) => note(f, run.length * 0.07 + i * 0.06, 0.18, { type: "square", volume: 0.05, attack: 0.002, bus: casinoBus }));
+  });
