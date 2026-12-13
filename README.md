@@ -148,21 +148,35 @@ PolfwackTV is a watch page for the server, styled as a desktop called PolfOS 200
 ### Set it up
 
 1. **OAuth2 in the Developer Portal.** Open the same application as the bot, then **OAuth2**.
-   - Under **Redirects**, add `https://watch.polfwack.com/auth/callback` exactly, and save.
+   - Under **Redirects**, add `https://os.polfwack.com/auth/callback` exactly, and save.
    - Copy the **Client ID** into `DISCORD_CLIENT_ID`.
    - Press **Reset Secret** and copy it into `DISCORD_CLIENT_SECRET`. Treat it like a password.
 2. **Watcher role.** In Discord, turn on **Developer Mode** (User Settings > Advanced). Then go to Server Settings > Roles, right-click the role that may watch, choose **Copy Role ID**, and put it in `WATCHER_ROLE_ID`.
 3. **Control channel (optional).** Right-click the text channel, choose **Copy Channel ID**, and put it in `CONTROL_CHANNEL_ID`.
    - **Admin role (optional).** Copy the role ID of the people who may run the **Control Panel** into `ADMIN_DISCORD_ROLE`. They need the watcher role too.
    - **Report channel (optional).** Copy the ID of the text channel for reports into `REPORT_CHANNEL_ID`. Give the bot **View Channel** and **Send Messages** there.
-4. **The rest of `.env`.** Set `PORTAL_PUBLIC_URL=https://watch.polfwack.com` and `STREAM_URL=https://relay.polfwack.com:8443/live/index.m3u8`. Set `RELAY_SRT_URL=srt://<VPS Tailscale IP>:8890`, the address from step 1 of the relay setup. The streamer signs its own publish token with the portal's key, so it needs nothing else.
+4. **The rest of `.env`.** Set `PORTAL_PUBLIC_URL=https://os.polfwack.com` and `STREAM_URL=https://relay.polfwack.com:8443/live/index.m3u8`. Set `RELAY_SRT_URL=srt://<VPS Tailscale IP>:8890`, the address from step 1 of the relay setup. The streamer signs its own publish token with the portal's key, so it needs nothing else.
 5. **Start it** with `docker compose up -d --build`. The portal log shows `portal ready`:
    ```sh
    docker compose logs portal
    ```
 6. **Cloudflare tunnel.** In Cloudflare Zero Trust, open **Networks > Tunnels**, then your tunnel and **Public Hostname**. Add `watch` on `polfwack.com`, type **HTTP**, URL `127.0.0.1:8096` if cloudflared runs on the same machine with host networking (otherwise `<server's LAN address>:8096`). Cloudflare creates the DNS record itself. With cloudflared on the same machine, also set `PORTAL_BIND=127.0.0.1` so the portal isn't reachable on your network directly. Do not put Cloudflare Access in front of it: the portal has its own Discord login.
-7. **Trusted proxy.** Open `https://watch.polfwack.com` and log in. In `docker compose logs portal`, the line `portal: logged in` shows an `address`. That is the tunnel's address as the portal sees it. Put it in `PORTAL_TRUSTED_PROXIES` and run `docker compose up -d`. After that, logins show the viewer's real address. This matters for the login rate limit, which would otherwise treat all viewers as one.
+7. **Trusted proxy.** Open `https://os.polfwack.com` and log in. In `docker compose logs portal`, the line `portal: logged in` shows an `address`. That is the tunnel's address as the portal sees it. Put it in `PORTAL_TRUSTED_PROXIES` and run `docker compose up -d`. After that, logins show the viewer's real address. This matters for the login rate limit, which would otherwise treat all viewers as one.
 8. **Logos.** Put your logos at `src/portal/public/img/PWTV.png` and `src/portal/public/img/PWTV-XMAS.png`, then rebuild with `docker compose up -d --build`. Until then, a placeholder marked "LOGO HERE" shows. Square or wide PNGs with transparent backgrounds work best.
+
+### Moving the portal to a new address
+
+The portal's address lives in four places outside the code. Change all four, in this order:
+
+1. **Cloudflare tunnel:** add the new public hostname with the same service as the old one (HTTP, `127.0.0.1:8096`).
+2. **Discord Developer Portal > OAuth2 > Redirects:** add `https://<new address>/auth/callback`. Keep the old one until the move is done.
+3. **The relay, on the VPS:** in the `mediamtx.yml` that the relay actually uses, change `authJWTJWKS` (where the relay fetches the portal's key) and `hlsAllowOrigins` (which pages may play the video). Then run `docker compose restart mediamtx`. To find the file the relay uses:
+   ```sh
+   docker inspect $(docker compose ps -q mediamtx) --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{"\n"}}{{end}}'
+   ```
+4. **`.env` on Unraid:** set `PORTAL_PUBLIC_URL` (and `PORTAL_ALLOWED_HOSTS`, if you set it), then run `docker compose up -d`.
+
+Everyone logs in again, and settings kept in the browser (theme, snow, sounds, window sizes, saved names) start over once. Everything on the server stays. A Cloudflare redirect rule from the old address to the new one keeps old links working.
 
 ### How it behaves
 
@@ -227,7 +241,7 @@ The queue, playlists and flags are kept in `DATA_PATH`, or in the `data` volume 
 | Symptom | Cause |
 |---|---|
 | Streamer log: "relay connection lost" with `Connection setup failure` or `timed out` | Unraid can't reach the relay. Check `tailscale ping <VPS Tailscale IP>` from Unraid, that `RELAY_SRT_URL` uses the VPS's Tailscale address, and that the relay is running. The streamer retries by itself, waiting longer each time. |
-| Streamer log: "relay connection lost" with `Connection rejected` | The relay refused the publish token. On the VPS, `docker compose logs mediamtx` says why. The relay must be in normal mode (relay README, step 7), and the portal must be reachable at `https://watch.polfwack.com/.well-known/jwks.json`. If you deleted `portal-signing-key.pem`, restart the relay so it fetches the new key. |
+| Streamer log: "relay connection lost" with `Connection rejected` | The relay refused the publish token. On the VPS, `docker compose logs mediamtx` says why. The relay must be in normal mode (relay README, step 7), and the portal must be reachable at `https://os.polfwack.com/.well-known/jwks.json`. If you deleted `portal-signing-key.pem`, restart the relay so it fetches the new key. |
 | Portal says "between shows" while the streamer is up | The streamer log should show `sending to the relay` and then `playing`. If it does, check the relay logs for `is publishing to path 'live'`. |
 | Web page says "WEB_PASSWORD too short" | Set a password of at least 12 characters in `.env`, then `docker compose up -d` |
 | Web container unhealthy, "security settings are wrong" | `docker compose logs web` names the setting. Certificate files must exist under `CERTS_PATH` and be readable by user 1000. |
