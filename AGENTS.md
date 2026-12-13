@@ -114,26 +114,16 @@ for the admin role. Every admin change is recorded in the admin history.
   `body[data-casino-theme]`, and every new screen needs styles for both themes.
 - **Display:** the board shows rounded multipliers (`shortMultiplier`), and the tooltip shows the exact value.
 
-### Checklist: adding a new game (follow Keno as the example)
+### Adding a new game
 
-1. `src/casino/<game>.ts`: rules, payout tables scaled to the casino-wide edge, a pure outcome function,
-   settings, and an `info(userId)` for the window.
-2. `src/portal/<game>-routes.ts`: zod-validated routes. Spread them into `casino-routes.ts`
-   (as `...kenoRoutes(o)` is).
-3. `src/portal/public/<game>.js` + `<game>.css`: the window. Add a `<link>` for the CSS in `index.html`.
-4. `app.js`: add a window entry (title, icon, `casino: true`, size, `create`).
-5. `casino.js` `GAMES` list: give it an `id`, an **`added` date (YYYY-MM-DD)**, `name`, `text`, `art`,
-   `bg`, `hook` and `pitch`. That alone places it first in the Game Room, gives it a NEW! badge for
-   30 days, adds it to the Featured Game spotlight and the ticker, and puts it in `GAME_NAMES`.
-   Remove the matching "Coming Soon" entry.
-6. Provably Fair window (`casino.js`): add a way to verify the game. Bet History: describe its bets.
-7. Control Panel: add a section for the game's settings (see `keno-admin.js`).
-8. Help text in the lobby, `casino-wiki.js` and `docs/casino.md`.
-9. Tests in `test/<game>.test.ts`: the return is 100 % minus the edge, outcomes are repeatable from
-   the seeds, bad input is rejected, and the books balance.
+Use the **`add-casino-game` skill** (`.agents/skills/add-casino-game/SKILL.md`): it lists every file to
+touch, using Keno as the example. In short, the lobby needs only an entry in the `GAMES` list in
+`casino.js` with an **`added` date**, which puts the game first in the Game Room and in the Featured
+Game spotlight.
 
 ## 7. Working well in this repo
 
+- Workflows: `/start.md` (new branch), `/check.md` (typecheck and tests), `/finish.md` (commit and hand over).
 - Read the file you are about to change before editing it. Match the surrounding style: small
   functions, JSDoc comments that say *why*, and no new dependencies without asking.
 - Keep each change small and on its own branch. If a task is big, propose a plan first.
