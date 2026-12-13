@@ -4,6 +4,7 @@
 
 import { api, clock, fill, h } from "./lib.js";
 import * as sound from "./sounds.js";
+import { minesSection } from "./admin-mines.js";
 
 const POLL_MS = 5_000;
 const LEVELS = { 30: "info", 40: "warn", 50: "error", 60: "fatal" };
@@ -244,7 +245,7 @@ export function createAdmin({ onSignedOut }) {
     },
 
     async casino() {
-      const c = await load("/api/admin/casino");
+      const [c, mines] = await Promise.all([load("/api/admin/casino"), load("/api/admin/casino/mines")]);
       if (!c) return null;
       const n = (v) => Number(v).toLocaleString();
       const pct = (x) => `${(x * 100).toFixed(2)} %`;
@@ -294,6 +295,7 @@ export function createAdmin({ onSignedOut }) {
           field("houseEdgeBp", "House edge", "%", 100),
           field("maxPayout", "Max payout per drop, bonuses included (0 = off)", "chips"),
           h("div", { class: "muted" }, "Plinkko's tables are rescaled to the house edge, so players get back 100 % minus the edge over many drops (before VIP and full-card bonuses).")),
+        mines ? minesSection(mines, act) : null,
         h("fieldset", { class: "group" }, h("legend", {}, "Daily punch card"),
           h("table", { class: "cp-table" }, h("tr", {}, days.map((_, i) => h("th", {}, `Day ${i + 1}`))), h("tr", {}, days.map((k, i) => h("td", {}, box(k, `Day ${i + 1} chips`))))),
           h("div", { class: "im-row cp-left" },

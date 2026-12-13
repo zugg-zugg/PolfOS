@@ -1,0 +1,70 @@
+/* Mines, in the casino's UI kit (casino.css holds the tokens). The art is our own, drawn in CSS. */
+.pc.mines { display: flex; flex-direction: column; background: var(--beige); }
+.pc.mines .board { display: flex; flex-direction: column; min-height: 260px;
+  background: radial-gradient(ellipse at 50% 40%, var(--felt-light), var(--felt) 75%); }
+
+/* The heads-up row: multiplier LED, what cashing out pays, the next tile's odds. */
+.pc .mhud { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 14px; padding: 4px 10px 0; color: #fff; }
+.pc .mhud .lbl { color: var(--gold); font: bold 12px Verdana; letter-spacing: 3px; }
+.pc.mines .mhud .led { position: static; font-size: 24px; min-width: 110px; text-align: center; color: var(--led); text-shadow: 0 0 6px #f00; letter-spacing: 2px; }
+.pc .mhud .pays { font: bold 14px Tahoma; text-shadow: 1px 1px #000; }
+.pc .mhud .next { font: bold 12px Tahoma; color: #c9f5c9; text-shadow: 1px 1px #000; }
+
+/* The board keeps its tiles square at any window size. */
+.pc .mgrid-wrap { flex: 1; min-height: 0; container-type: size; display: grid; place-items: center; padding: 8px; }
+.pc .mgrid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 2.2%; width: min(100cqw, 100cqh); aspect-ratio: 1; }
+.pc .mtile { position: relative; border-radius: 8px; border: 2px solid; border-color: #8fc0ff #002f8a #002f8a #8fc0ff; padding: 0; cursor: pointer;
+  background: linear-gradient(160deg, #5aa8ff, #1f6ff0 45%, #0054e3 55%, #003dd7); box-shadow: 1px 2px 3px #0007; overflow: hidden; }
+.pc .mtile::before { content: ""; position: absolute; inset: 8% 10% 55%; border-radius: 50%; background: linear-gradient(#ffffff55, #ffffff00); }
+.pc .mtile:not(:disabled):hover { box-shadow: inset 0 0 0 3px #F8B636, 1px 2px 3px #0007; }
+.pc .mtile:not(:disabled):active { transform: translateY(1px); }
+.pc .mtile:disabled { cursor: default; }
+.pc .mtile:focus-visible { outline: 2px dotted #fff; outline-offset: 2px; }
+.pc .mtile.picked { box-shadow: inset 0 0 0 3px var(--gold), 0 0 8px var(--gold); }
+.pc .mtile.picked::after { content: "✔"; position: absolute; right: 6%; top: 3%; color: var(--gold); font: bold 14px Tahoma; text-shadow: 1px 1px #000; }
+
+/* Turned tiles: a sunken well with a star chip or a mine in it. */
+.pc .mtile.safe, .pc .mtile.mine { border-color: #0a3a14 #5fbf74 #5fbf74 #0a3a14; background: radial-gradient(#0f5a24, #073d17); box-shadow: inset 1px 2px 5px #000a; }
+.pc .mtile.mine { background: radial-gradient(#4a0b0b, #240404); border-color: #200 #a33 #a33 #200; }
+.pc .mtile.bust { background: radial-gradient(#ff3b3b, var(--red)); animation: pc-mshake .35s; }
+.pc .mtile.safe::before, .pc .mtile.mine::before { content: none; }
+.pc .mtile.ghost { opacity: .45; }
+.pc .mtile.pop { animation: pc-mpop .25s ease-out; }
+
+/* The star chip: our own, after the kit's chip denominations. */
+.pc .mchip { position: absolute; inset: 16%; border-radius: 50%; display: grid; place-items: center;
+  background: radial-gradient(circle at 35% 30%, #fff6b0, var(--gold) 55%, #b8860b); border: 3px dashed #fff; box-shadow: 0 0 0 2px #8a6a00, 0 0 10px #ffd70088; }
+.pc .mchip::after { content: "★"; color: #8a5a00; font-size: clamp(10px, 5cqmin, 30px); line-height: 1; }
+
+/* The mine: a black shell with a red lamp and a lit fuse. */
+.pc .mbomb { position: absolute; inset: 20% 18% 14% 22%; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #666, #111 55%, #000); box-shadow: 0 0 0 1px #000; }
+.pc .mbomb::before { content: ""; position: absolute; width: 22%; height: 22%; left: 30%; top: 30%; border-radius: 50%; background: radial-gradient(#ff8080, var(--led) 60%, #800); box-shadow: 0 0 6px var(--led); }
+.pc .mbomb::after { content: ""; position: absolute; width: 18%; height: 18%; right: -4%; top: -6%; border-radius: 50%; background: radial-gradient(#fff, var(--gold) 50%, #ff7a00 80%, transparent 82%); box-shadow: 0 0 6px var(--gold); }
+
+@keyframes pc-mpop { from { transform: scale(.7); } 70% { transform: scale(1.08); } to { transform: scale(1); } }
+@keyframes pc-mshake { 20% { transform: translateX(-4px); } 40% { transform: translateX(4px); } 60% { transform: translateX(-3px); } 80% { transform: translateX(2px); } }
+@media (prefers-reduced-motion: reduce) { .pc .mtile.pop, .pc .mtile.bust { animation: none; } }
+
+/* Small boards: the lobby tile and the Provably Fair check. */
+.pc .mines-art { display: grid; grid-template-columns: repeat(5, 18px); gap: 3px; }
+.pc .mines-art span { height: 18px; border-radius: 3px; border: 1px solid #0006; background: linear-gradient(160deg, #5aa8ff, #0054e3); }
+.pc .mines-art .s { background: radial-gradient(circle at 35% 30%, #fff6b0, var(--gold) 55%, #b8860b); }
+.pc .mines-art .m { background: radial-gradient(circle at 35% 35%, #666, #000 60%); box-shadow: 0 0 6px var(--led); }
+.pc .mines-mini { display: grid; grid-template-columns: repeat(5, 26px); gap: 3px; margin: 6px 0; }
+.pc .mines-mini span { height: 26px; border-radius: 3px; border: 1px solid #0004; background: #9fd3a8; }
+.pc .mines-mini .m { background: #222; } .pc .mines-mini .t { background: var(--gold); } .pc .mines-mini .m.t { background: var(--red); }
+
+.pc .mbtns { display: flex; gap: 6px; margin-top: 6px; }
+.pc .mbtns .btn23 { flex: 1; }
+.pc .mbig { width: 100%; height: 48px; font-size: 20px; }
+.pc .mbig.cash { background: linear-gradient(#ffe680, #ffc400 45%, #e0a800 55%, #c99400); border-color: #8a6a00; color: #3a2600; text-shadow: 1px 1px #fff8; }
+.pc .mnote { color: #555; font-size: 11px; margin-top: 4px; }
+
+/* Phones: the board full width and square, the controls under it, and the window scrolls. */
+@media (max-width: 760px) {
+  .pc.mines { height: auto; min-height: 100%; }
+  .pc.mines .board { flex: none; min-height: 0; }
+  .pc .mgrid-wrap { flex: none; container-type: inline-size; }
+  .pc .mgrid { width: 100cqw; }
+  .pc.mines .mhud .led { font-size: 20px; min-width: 90px; }
+}

@@ -4,11 +4,13 @@
 
 import { api, fill, h } from "./lib.js";
 import * as sound from "./sounds.js";
+import { createMinesVerifier, minesArt, mult as minesMult } from "./mines.js";
 
 const BP = 10_000;
 const RISKS = [["low", "Low"], ["medium", "Medium"], ["high", "High"]];
 const GAMES = [
   { id: "plinkko", name: "Plinkko", text: "Drop the chip, watch it bounce. Up to 310×!", art: plinkkoArt, bg: "var(--navy)", badge: "new" },
+  { id: "mines", name: "Mines", text: "Find the stars, dodge the mines. Cash out anytime!", art: minesArt, bg: "var(--felt)", badge: "new" },
   { name: "Blackjack", text: "Beat the dealer to 21. Blackjack pays 3:2.", art: () => cardsArt(), bg: "var(--felt)" },
   { name: "Hi-Lo", text: "Higher or lower? Build a streak, cash out anytime.", art: () => hiloArt(), bg: "var(--felt)" },
   { name: "Polfwack Slots", text: "3 reels, 5 lines.", art: () => slotsArt(), bg: "var(--navy)" },
@@ -221,7 +223,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
             if (id === "games") view.querySelector(".tiles")?.scrollIntoView({ behavior: "smooth" });
           } }, label))),
       h("div", { class: "ticker", "aria-hidden": "true" }, h("span", {},
-        `★ WELCOME TO POLFWACK CASINO, ${me.name.toUpperCase()} ★ ${data.theme === "christmas" ? "HAPPY HOLIDAYS! ★ " : ""}${data.season ? `${data.season.name.toUpperCase()} ENDS ${whenText(data.season.endsAt).toUpperCase()}: MOST CHIPS WINS` : "THE SEASON IS OVER: THE NEXT ONE STARTS SOON"} ★ NEW GAME: PLINKKO — UP TO 310× ★ EVERY DROP IS PROVABLY FAIR ★ PUNCH YOUR DAILY CARD FOR FREE CHIPS ★ ${num(data.visits)} VISITS AND COUNTING ★`)),
+        `★ WELCOME TO POLFWACK CASINO, ${me.name.toUpperCase()} ★ ${data.theme === "christmas" ? "HAPPY HOLIDAYS! ★ " : ""}${data.season ? `${data.season.name.toUpperCase()} ENDS ${whenText(data.season.endsAt).toUpperCase()}: MOST CHIPS WINS` : "THE SEASON IS OVER: THE NEXT ONE STARTS SOON"} ★ NEW GAME: PLINKKO — UP TO 310× ★ NEW: MINES — CASH OUT ANYTIME ★ EVERY DROP IS PROVABLY FAIR ★ PUNCH YOUR DAILY CARD FOR FREE CHIPS ★ ${num(data.visits)} VISITS AND COUNTING ★`)),
     ];
   }
 
@@ -257,10 +259,10 @@ export function createCasinoLobby({ os, onSignedOut }) {
     return h("div", { class: "mini" },
       h("h4", {}, h("span", {}, "Top Drop Today!!!"), h("span", { class: "badge hot" }, "HOT!")),
       h("div", { class: "feature" },
-        h("div", { class: "lbl" }, "BIGGEST PLINKKO WIN TODAY"),
+        h("div", { class: "lbl" }, "BIGGEST WIN TODAY"),
         h("div", { class: "led" }, top ? num(top.payout) : "0"),
         h("button", { class: "go", type: "button", style: "height:40px;padding:0 24px;font-size:18px;justify-self:end", onclick: () => go("plinkko") }, "Play Plinkko Now! »"),
-        h("div", { style: "grid-column:span 2" }, top ? `${top.name} hit ${exact(top.multiplierBp)} today. Your turn!` : "No big wins yet today. Be the first!")));
+        h("div", { style: "grid-column:span 2" }, top ? `${top.name} hit ${exact(top.multiplierBp)} on ${top.game === "mines" ? "Mines" : "Plinkko"} today. Your turn!` : "No big wins yet today. Be the first!")));
   }
 
   function room() {
@@ -295,7 +297,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
       ? h("p", { style: "padding:8px;margin:0" }, "No winners yet today.")
       : h("table", { class: "kit" }, h("tr", {}, h("th", {}, "Player"), h("th", {}, "Game"), h("th", { class: "n" }, "Won")),
         data.topWins.slice(0, limit).map((w) => h("tr", {}, h("td", {}, h("span", { style: "color:var(--link)" }, w.name)),
-          h("td", {}, "Plinkko"), h("td", { class: "n won", title: exact(w.multiplierBp) }, num(w.payout)))));
+          h("td", {}, w.game === "mines" ? "Mines" : "Plinkko"), h("td", { class: "n won", title: exact(w.multiplierBp) }, num(w.payout)))));
   }
 
   /** Past seasons, loaded when the Seasons tab opens. */
@@ -407,6 +409,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
         data.vipLevels.map((l) => `${l.name}${l.xp ? ` (${num(l.xp)} XP)` : ""} +${pctBp(l.bonusBp)}`).join(", "),
         ". Bonuses are a share of your profit on a winning drop, never of a losing one. They're shown separately, so every drop still verifies. A gold star marks Discord Nitro members.",
         h("h3", {}, "Plinkko"), "Pick a bet, a risk level and 8 to 16 rows, then drop the ball. Each peg sends it left or right with even odds, and the slot it lands in pays that multiple of your bet. Edge slots pay most and are hit least. The house keeps about 1 % over many drops.",
+        h("h3", {}, "Mines"), "Pick a bet and 1 to 24 mines hidden on a 5×5 board, then turn tiles one at a time. Each star raises the multiplier; a mine loses the bet. Cash out whenever you like. More mines pay more per tile. Leave a round alone too long and it is cashed out for you (or your bet comes back if you hadn't turned a tile).",
         h("h3", {}, "Provably fair"), "Before you play you see a fingerprint (hash) of the casino's secret seed. You can set your own seed too. When you change seeds the old secret is revealed, and anyone can recompute every drop made with it in the Provably Fair window."));
     }
     return [seasonClock(), punchCard(), feature(), room()];
@@ -761,6 +764,7 @@ export function createFairness({ os, onSignedOut }) {
     risk: h("select", { "aria-label": "Risk" }, RISKS.map(([val, l]) => h("option", { value: val }, l))),
   };
   const out = h("div", { class: "out" }, "Fill in a revealed server seed and press Verify.");
+  const minesBox = createMinesVerifier();
   let tables = null;
 
   const el = h("div", { class: "pc dialog" },
@@ -777,7 +781,8 @@ export function createFairness({ os, onSignedOut }) {
       h("div", { class: "row" }, "Nonce:", v.nonce),
       h("div", { class: "row" }, "Rows / risk:", h("div", { style: "display:flex;gap:4px" }, v.rows, v.risk)),
       h("div", { style: "display:flex;justify-content:flex-end" }, h("button", { class: "btn23", type: "button", onclick: verify }, "Verify")),
-      out));
+      out),
+    minesBox.el);
 
   async function load() {
     try {
@@ -804,9 +809,11 @@ export function createFairness({ os, onSignedOut }) {
           h("div", {}, matches ? "✔ The seed matches the hash you were shown." : "✖ The seed does not match its hash!", ` ${r.revealed.bets} drops were made with it.`)));
         v.server.value = r.revealed.serverSeed;
         v.client.value = r.revealed.clientSeed;
+        minesBox.seeds(r.revealed.serverSeed, r.revealed.clientSeed);
       }
       await load();
       shared.plinkko?.refresh();
+      window.dispatchEvent(new CustomEvent("pc:seeds"));
     } catch (error) {
       if (error.status === 401) return onSignedOut();
       os.balloon("Provably Fair", error.message);
@@ -835,6 +842,7 @@ export function createFairness({ os, onSignedOut }) {
   const prefill = () => {
     const b = shared.verify;
     if (!b) return;
+    if (b.game === "mines") return minesBox.prefill(b);
     v.server.value = b.serverSeed ?? "";
     v.client.value = b.clientSeed;
     v.nonce.value = String(b.nonce);
@@ -861,7 +869,7 @@ export function createHistory({ os, onSignedOut }) {
   const body = h("tbody");
   const more = h("button", { class: "btn23", type: "button", onclick: () => void load(true) }, "Load more");
   const el = h("div", { class: "pc dialog" },
-    h("table", { class: "kit" }, h("thead", {}, h("tr", {}, ["Time", "Bet", "Rows · Risk", "Pays", "Bonus", "Net", ""].map((t) => h("th", {}, t)))), body),
+    h("table", { class: "kit" }, h("thead", {}, h("tr", {}, ["Time", "Bet", "Game", "Pays", "Bonus", "Net", ""].map((t) => h("th", {}, t)))), body),
     h("div", { style: "display:flex;justify-content:space-between;margin-top:6px" }, h("button", { class: "btn23", type: "button", onclick: () => void load(false) }, "Refresh"), more));
   let oldest;
 
@@ -882,13 +890,15 @@ export function createHistory({ os, onSignedOut }) {
       body.append(h("tr", {},
         h("td", {}, new Date(b.at).toLocaleString()),
         h("td", { class: "n" }, num(b.amount)),
-        h("td", {}, `${b.detail.rows} · ${b.detail.risk}`),
-        h("td", { title: exact(b.multiplierBp) }, shortMultiplier(b.multiplierBp)),
+        h("td", {}, b.game === "mines"
+          ? `Mines ${b.detail.mines} · ${b.detail.outcome === "bust" ? "hit a mine" : `${b.detail.revealed.length} safe`}`
+          : `Plinkko ${b.detail.rows} · ${b.detail.risk}`),
+        h("td", { title: exact(b.multiplierBp) }, b.game === "mines" ? minesMult(b.multiplierBp) : shortMultiplier(b.multiplierBp)),
         h("td", { class: "n won", title: bonus ? [bonus.vipBp ? `${bonus.vip} +${pctBp(bonus.vipBp)}` : "", bonus.fullCardBp ? `Full card +${pctBp(bonus.fullCardBp)}` : ""].filter(Boolean).join(", ") : "" }, b.bonus ? `+${num(b.bonus)}` : ""),
         h("td", { class: `n ${net >= 0 ? "won" : "lost"}` }, `${net >= 0 ? "+" : "−"}${num(Math.abs(net))}`),
         h("td", {}, h("button", { class: "link", type: "button", onclick: () => verifyBet(os, b) }, "Verify"))));
     }
-    if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 7 }, "No drops yet. Go play Plinkko!")));
+    if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 7 }, "No bets yet. Go play Plinkko or Mines!")));
   }
   const unwatch = watchTheme();
   void load(false);

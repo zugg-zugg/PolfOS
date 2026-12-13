@@ -7,6 +7,7 @@ import { createLog } from "../core/log.ts";
 import { Store } from "../core/store.ts";
 import { Casino } from "../casino/casino.ts";
 import { CasinoStore } from "../casino/store.ts";
+import { MinesGame } from "../casino/mines-game.ts";
 import { securityFromEnv } from "../web/security.ts";
 import { Discord } from "./discord.ts";
 import { createPortalServer } from "./server.ts";
@@ -66,7 +67,8 @@ const discord = new Discord({
   guildId: c.guildId,
 });
 // Its own database: kept apart from the streamer's, and from the Discord economy until January.
-const casino = new Casino({ store: new CasinoStore(env("CASINO_DATABASE_FILE", "/data/casino.db")), log });
+const casinoStore = new CasinoStore(env("CASINO_DATABASE_FILE", "/data/casino.db"));
+const casino = new Casino({ store: casinoStore, log });
 // Seasons start and end on time even when no one is in the casino.
 setInterval(() => {
   try {
@@ -76,6 +78,9 @@ setInterval(() => {
   }
 }, 30_000);
 
+// Mines settles rounds left alone past the Control Panel's stale timeout.
+const mines = new MinesGame({ store: casinoStore, casino, log });
+mines.startSweeper();
 const server = createPortalServer({
   store,
   discord,
@@ -89,6 +94,7 @@ const server = createPortalServer({
   tls: c.tls,
   logDir: c.logDir || undefined,
   casino,
+  mines,
   // Read-only, and only listed: the Control Panel searches it to build playlists.
   library: existsSync(mediaDir()) ? new Library(mediaDir(), () => store.libraryRoots()) : undefined,
 });

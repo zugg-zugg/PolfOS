@@ -111,6 +111,8 @@ export class Casino {
   readonly #now: () => number;
   readonly #recent = new Map<string, number[]>();
   readonly #visits = new Map<string, number>();
+  readonly #seedGuards: ((userId: string) => string | null)[] = [];
+  readonly #seasonEndHooks: ((at: number) => void)[] = [];
 
   /** Draws a whole number from min up to (not including) max. Server-side and from crypto; replaceable in tests. */
   readonly #random: (min: number, max: number) => number;
@@ -335,6 +337,8 @@ export class Casino {
   }
 
   #finish(active: Season, at: number, by: string | null, reason: "time" | "admin") {
+    // Games with rounds in play (Mines) settle them first, so the standings count those chips.
+    for (const fn of this.#seasonEndHooks) fn(at);
     const standings = this.#store.tx(() => this.#store.endSeason(active.id, at, by, reason));
     const season = this.#store.season(active.id)!;
     this.#event("season.end", by, {
@@ -625,8 +629,22 @@ export class Casino {
     return { serverHash: s.serverHash, clientSeed: s.clientSeed, nonce: s.nonce };
   }
 
+  /** Games with a round in play (Mines) refuse to let its seed be revealed until it ends: return why, or null. */
+  guardSeed(fn: (userId: string) => string | null): void {
+    this.#seedGuards.push(fn);
+  }
+
+  /** Runs just before a season ends, with its end time (Mines settles open rounds). */
+  onSeasonEnd(fn: (at: number) => void): void {
+    this.#seasonEndHooks.push(fn);
+  }
+
   /** Reveals the old server seed, so its bets can be checked, and starts a new one. */
   rotateSeed(userId: string, clientSeed?: string) {
+    for (const guard of this.#seedGuards) {
+      const why = guard(userId);
+      if (why) throw new CasinoError(409, why);
+    }
     const next = clientSeed?.trim() || newClientSeed();
     if (next.length > CLIENT_SEED_MAX || !/^[\x21-\x7e]+$/.test(next)) {
       throw new CasinoError(400, `Client seeds are 1-${CLIENT_SEED_MAX} letters, digits or symbols, without spaces.`);
