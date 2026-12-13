@@ -29,11 +29,11 @@ The slash commands, the admin web page, playlists, library folders and flagging 
                  ├─ shared SQLite                          │ MediaMTX ──► Caddy :8443     │
  admin ──► web ──┤                    SRT over Tailscale   │    ▲  checks viewer tokens   │
  (private)       ├─ streamer ──ffmpeg─────────────────────►│    │                         │
-                 └─ portal ◄── watch.polfwack.com          └────┼─────────────────────────┘
+                 └─ portal ◄── os.polfwack.com          └────┼─────────────────────────┘
                       │        (Cloudflare tunnel)              │
                       └─ signs viewer tokens, publishes its public key (JWKS) ─┘
 
- Viewer: opens watch.polfwack.com, logs in with Discord, the page plays
+ Viewer: opens os.polfwack.com, logs in with Discord, the page plays
          https://relay.polfwack.com:8443/live/index.m3u8 with their token.
 ```
 
@@ -53,7 +53,7 @@ There are four containers on Unraid, all built from the same image, plus the rel
 
 **relay (VPS, `relay/`)**
 - **MediaMTX 1.22.1:** takes the SRT stream on the VPS's Tailscale address only, and serves HLS on localhost.
-  - Every request needs a token signed by the portal. It checks tokens against the portal's public key at `https://watch.polfwack.com/.well-known/jwks.json`.
+  - Every request needs a token signed by the portal. It checks tokens against the portal's public key at `https://os.polfwack.com/.well-known/jwks.json`.
   - Every other protocol is turned off. RTSP's ports would clash with AzuraCast.
 - **Caddy 2.11.9:** HTTPS on port 8443, with the certificate obtained through Cloudflare's DNS API, because AzuraCast holds 80 and 443. It passes on only `/live/*`.
 - **Host networking:** so ufw controls the ports. Docker's published ports would skip ufw.
@@ -115,7 +115,7 @@ Portal viewers are logged in with Discord, so a vote from the portal button and 
 | Area | Items |
 |---|---|
 | Dependencies | `hls.js`, pinned and only served to browsers. No server-side dependencies. |
-| Environment (`.env`) | `PORTAL_PORT`<br>`PORTAL_PUBLIC_URL`, `https://watch.polfwack.com`, used for the OAuth redirect<br>`STREAM_DELIVERY` (`relay` or `local`) and `RELAY_SRT_URL` (`srt://<VPS Tailscale IP>:8890`)<br>`DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`, from your existing app<br>`WATCHER_ROLE_ID`<br>`CONTROL_CHANNEL_ID`<br>the portal's copies of the HTTPS, proxy and allowed-host settings (`PORTAL_TLS_CERT` and so on) |
+| Environment (`.env`) | `PORTAL_PORT`<br>`PORTAL_PUBLIC_URL`, `https://os.polfwack.com`, used for the OAuth redirect<br>`STREAM_DELIVERY` (`relay` or `local`) and `RELAY_SRT_URL` (`srt://<VPS Tailscale IP>:8890`)<br>`DISCORD_CLIENT_ID` and `DISCORD_CLIENT_SECRET`, from your existing app<br>`WATCHER_ROLE_ID`<br>`CONTROL_CHANNEL_ID`<br>the portal's copies of the HTTPS, proxy and allowed-host settings (`PORTAL_TLS_CERT` and so on) |
 | `config.json` | `portal.viewerTimeoutS`, default 60<br>The existing `video` settings now control the HLS encode. The default bitrate goes down to 2500 kbps. |
 | Files in `/data` | `portal-signing-key.pem`, created on first start: signs viewer and streamer tokens |
 | Database | `portal_sessions` (Discord user ID, name, encrypted refresh token, last role check, last seen)<br>`portal_viewers`, a view of sessions seen recently |
@@ -126,7 +126,7 @@ Refresh tokens are encrypted with AES-GCM using a key derived from `DISCORD_CLIE
 
 - **Delay:** viewers are about 6–10 seconds behind live, which is normal for HLS. Skips and votes show up on the portal after that delay.
 - **Bandwidth:** with the relay, your home upload carries one stream of about 2.7 Mbps. The VPS's 500 Mbps carries about 150 viewers at once, after leaving room for AzuraCast, and its traffic is unlimited. With `local`, every viewer uses your home upload instead.
-- **Making it public:** the portal page goes through your Cloudflare tunnel at `watch.polfwack.com`. It's only a small page, so no video goes through Cloudflare. The video comes from `relay.polfwack.com:8443`, a DNS-only record pointing at the VPS.
+- **Making it public:** the portal page goes through your Cloudflare tunnel at `os.polfwack.com`. It's only a small page, so no video goes through Cloudflare. The video comes from `relay.polfwack.com:8443`, a DNS-only record pointing at the VPS.
 - **Ports:** some strict networks (workplaces, some public Wi-Fi) block ports other than 443, so `:8443` won't load there. That's the cost of sharing the VPS with AzuraCast.
 - **Discord setup:** in the Developer Portal, open your existing app, go to OAuth2, add `PORTAL_PUBLIC_URL/auth/callback` as a redirect, and copy the client secret into `.env`. The bot's privileged intents are still not needed.
 
@@ -143,5 +143,5 @@ Refresh tokens are encrypted with AES-GCM using a key derived from `DISCORD_CLIE
 
 1. Add the OAuth redirect and client secret in the Developer Portal, and create or pick the watcher role.
 2. Fill in the new `.env` lines and remove `STREAMER_USER_TOKEN`.
-3. Set up the relay with `relay/README.md` (you can do this now), and add `watch.polfwack.com` to the Cloudflare tunnel, pointing at the portal.
+3. Set up the relay with `relay/README.md` (you can do this now), and add `os.polfwack.com` to the Cloudflare tunnel, pointing at the portal.
 4. Run `docker compose up -d --build`, open the portal link, and log in with an account that has the role.

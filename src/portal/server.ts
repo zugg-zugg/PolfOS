@@ -29,7 +29,7 @@ export interface PortalDeps {
   key: SigningKey;
   settings: Settings;
   log: Log;
-  /** The portal's own address, such as https://watch.polfwack.com. */
+  /** The portal's own address, such as https://os.polfwack.com. */
   publicUrl: string;
   /** The relay's HLS address, such as https://relay.polfwack.com:8443/live/index.m3u8. */
   streamUrl: string;
