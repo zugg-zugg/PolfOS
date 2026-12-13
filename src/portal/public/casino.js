@@ -9,7 +9,6 @@ import { createMinesVerifier, minesArt, mult as minesMult } from "./mines.js";
 const BP = 10_000;
 const RISKS = [["low", "Low"], ["medium", "Medium"], ["high", "High"]];
 const KENO_RISKS = [["classic", "Classic"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]];
-const GAME_NAMES = { plinkko: "Plinkko", mines: "Mines", keno: "Keno" };
 /**
  * Every game tile. A playable game has an `id` and the date it `added` (YYYY-MM-DD): the Game Room lists playable
  * games newest first, so a new one lands at the top, and marks them NEW! for NEW_DAYS. `pitch` and `hook` are for
@@ -32,6 +31,7 @@ const GAMES = [
 const NEW_DAYS = 30;
 const isNew = (g) => Boolean(g.added) && Date.now() - Date.parse(`${g.added}T00:00:00Z`) < NEW_DAYS * 86_400_000;
 const PLAYABLE = GAMES.filter((g) => g.id).sort((a, b) => b.added.localeCompare(a.added));
+const GAME_NAMES = Object.fromEntries(PLAYABLE.map((g) => [g.id, g.name]));
 /** The Game Room order: playable games newest first, then the Coming Soon ones. */
 const ROOM = [...PLAYABLE, ...GAMES.filter((g) => !g.id)];
 const SPOT_MS = 8000;
