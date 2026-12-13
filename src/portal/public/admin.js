@@ -3,6 +3,7 @@
 // recorded on the server with who made it.
 
 import { api, clock, fill, h } from "./lib.js";
+import { kenoAdminSection } from "./keno-admin.js";
 import * as sound from "./sounds.js";
 import { minesSection } from "./admin-mines.js";
 
@@ -245,7 +246,7 @@ export function createAdmin({ onSignedOut }) {
     },
 
     async casino() {
-      const [c, mines] = await Promise.all([load("/api/admin/casino"), load("/api/admin/casino/mines")]);
+      const [c, mines, kenoSection] = await Promise.all([load("/api/admin/casino"), load("/api/admin/casino/mines"), kenoAdminSection({ load, act })]);
       if (!c) return null;
       const n = (v) => Number(v).toLocaleString();
       const pct = (x) => `${(x * 100).toFixed(2)} %`;
@@ -296,6 +297,7 @@ export function createAdmin({ onSignedOut }) {
           field("maxPayout", "Max payout per drop, bonuses included (0 = off)", "chips"),
           h("div", { class: "muted" }, "Plinkko's tables are rescaled to the house edge, so players get back 100 % minus the edge over many drops (before VIP and full-card bonuses).")),
         mines ? minesSection(mines, act) : null,
+        kenoSection,
         h("fieldset", { class: "group" }, h("legend", {}, "Daily punch card"),
           h("table", { class: "cp-table" }, h("tr", {}, days.map((_, i) => h("th", {}, `Day ${i + 1}`))), h("tr", {}, days.map((k, i) => h("td", {}, box(k, `Day ${i + 1} chips`))))),
           h("div", { class: "im-row cp-left" },

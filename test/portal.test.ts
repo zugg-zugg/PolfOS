@@ -726,3 +726,47 @@ test("Mines on the portal: a round over HTTP, resume, admin-only settings and ta
   for (const type of ["mines.start", "mines.reveal", "settings.mines.enabled", "bet.rejected"]) assert.ok(types.includes(type), type);
   assert.ok(events.some((e: any) => e.type === "mines.start" && e.data.ip));
 });
+
+test("Keno on the portal: bets settle on the server, and its settings are admin-only and audited", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, store } = await start(t, ADMIN, undefined, true);
+  const player = await login(user("400000000000000004"));
+  const admin = await login(user("500000000000000005", [ROLE, ADMIN]));
+  await call("/api/casino/enter", { method: "POST", cookie: player });
+
+  const info = (await call("/api/casino/keno", { cookie: player })).json;
+  assert.equal(info.enabled, true);
+  assert.deepEqual(info.risks, ["classic", "low", "medium", "high"]);
+  assert.equal(info.tables.high[10].length, 11);
+  assert.equal(info.drawMs, 1500);
+  const bet = await call("/api/casino/keno/bet", { method: "POST", cookie: player, body: { amount: 100, picks: [1, 2, 3, 4, 5], risk: "high", requestId: "r-1" } });
+  assert.equal(bet.status, 200);
+  assert.equal(bet.json.drawn.length, 10);
+  assert.equal(bet.json.balance, 20_000 - 100 + bet.json.payout);
+  assert.equal((await call("/api/casino/keno/bet", { method: "POST", cookie: player, body: { amount: 1, picks: [1, 1], risk: "high" } })).status, 400);
+  assert.equal((await call("/api/casino/keno/bet", { method: "POST", cookie: player, body: { amount: 1, picks: [1], risk: "wild" } })).status, 400);
+  assert.equal((await call("/api/casino/keno/bet", { method: "POST", cookie: player, body: { amount: 10 ** 9, picks: [1], risk: "low" } })).status, 409);
+  const history = (await call("/api/casino/bets", { cookie: player })).json;
+  assert.equal(history[0].game, "keno");
+  assert.deepEqual(history[0].detail.drawn, bet.json.drawn);
+
+  assert.equal((await call("/api/admin/casino/keno", { cookie: player })).status, 403);
+  assert.equal((await call("/api/admin/casino/keno/settings", { method: "POST", cookie: player, body: { kenoEnabled: 0 } })).status, 403);
+  assert.equal((await call("/api/admin/casino/keno/settings", { method: "POST", cookie: admin, body: { nope: 1 } })).status, 400);
+  assert.equal((await call("/api/admin/casino/keno/settings", { method: "POST", cookie: admin, body: { kenoMinPicks: 9, kenoMaxPicks: 2 } })).status, 400);
+  const saved = await call("/api/admin/casino/keno/settings", { method: "POST", cookie: admin, body: { kenoEnabled: 0, kenoMaxBet: 500 } });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.json.kenoMaxBet, 500);
+  assert.deepEqual(store.adminLog(10).map((a) => a.action), ["keno setting", "keno setting"]);
+  assert.equal((await call("/api/casino/keno/bet", { method: "POST", cookie: player, body: { amount: 1, picks: [1], risk: "low" } })).status, 403);
+
+  const panel = (await call("/api/admin/casino/keno", { cookie: admin })).json;
+  assert.equal(panel.settings.kenoEnabled, 0);
+  assert.equal(panel.defaults.kenoEnabled, 1);
+  assert.deepEqual([panel.takings.all.bets, panel.takings.all.wagered], [1, 100]);
+  assert.equal(panel.tops.high[9], 10_000 * 10_000);
+  const events = (await call("/api/admin/casino/events?after=0", { cookie: admin })).json;
+  assert.ok(events.some((e: any) => e.type === "bet.settled" && e.data.game === "keno" && e.data.requestId === "r-1" && e.data.ip));
+  assert.ok(events.some((e: any) => e.type === "bet.rejected" && e.data.reason === "disabled"));
+  assert.ok(events.some((e: any) => e.type === "settings.kenoMaxBet" && e.userId === "500000000000000005"));
+});

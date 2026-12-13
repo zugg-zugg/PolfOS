@@ -1,7 +1,7 @@
 # Polfwack Casino
 
 A desktop app on the watch portal (PolfOS): **Polfwack Casino** opens the lobby, and from there
-**Plinkko**, the first game. Players are the portal's viewers, so the casino uses their Discord
+**Plinkko** and **Keno**. Players are the portal's viewers, so the casino uses their Discord
 name and picture. Screens: `docs/casino-screens/`. Design references: `docs/casino-previews/`.
 
 ## Pieces
@@ -10,14 +10,17 @@ name and picture. Screens: `docs/casino-screens/`. Design references: `docs/casi
 |---|---|
 | `src/casino/fair.ts` | Provably fair randomness: HMAC-SHA256(serverSeed, `clientSeed:nonce:round`). |
 | `src/casino/plinkko.ts` | 8-16 rows, low/medium/high risk. Our own tables, scaled to return 1 - house edge, never more. |
+| `src/casino/keno.ts` | Keno: 1-10 picks from 40, 10 drawn, Classic/Low/Medium/High risk. Tables from the exact odds; its settings and checks. |
 | `src/casino/store.ts` | The casino's own SQLite file (`CASINO_DATABASE_FILE`, default `/data/casino.db`). Ledger, bets, seeds, players, seasons, standings, events. |
 | `src/casino/casino.ts` | The rules: bets in one transaction, seeds, the punch card, VIP bonuses, seasons, themes, settings, the event log. |
 | `src/portal/casino-routes.ts` | `/api/casino/*` for players, `/api/admin/casino/*` for the Control Panel (admin role only). |
+| `src/portal/keno-routes.ts` | `/api/casino/keno` (rules, tables) and `/keno/bet`; `/api/admin/casino/keno` and `/keno/settings`. |
 | `src/portal/public/casino.js` | Lobby, Plinkko, Provably Fair, Bet History windows. `casino.css` holds the UI kit and the themes. |
 | `src/casino/mines.ts` | Mines maths: multipliers, payouts and the mine layout from the seeds. Pure, so the verifier runs it too. |
 | `src/casino/mines-game.ts` | Mines rounds on the casino's books: start, reveal, cash out, auto-bet, stale rounds, settings. See [Mines](#mines). |
 | `src/portal/mines-routes.ts` | `/api/casino/mines/*` for players, `/api/admin/casino/mines/*` for the Control Panel. |
 | `src/portal/public/mines.js`, `mines.css`, `admin-mines.js` | The Mines window, its check in the Provably Fair window, and the Control Panel's Mines section. |
+| `src/portal/public/keno.js`, `keno.css`, `keno-admin.js` | The Keno window, its look (both themes), and its Control Panel section. |
 
 ## The daily punch card
 
@@ -106,6 +109,62 @@ title bars follow the casino theme, not the desktop's own Christmas toggle. To a
 to `THEMES` in `src/casino/casino.ts` and give it rules under
 `body[data-casino-theme="<id>"]` in `casino.css`. All theme art is drawn in CSS.
 
+## Keno
+
+Pick 1 to 10 numbers from 1-40 (click them, or **Auto Pick**; **Clear Table** empties the board),
+choose a risk level, and bet. The casino draws 10 numbers; drawn numbers show as black LED tiles,
+hits turn green with a gold star. Under the board is the payout table for your number of picks and
+risk, one cell per hit count; the hit count lights up as the balls come out. The draw is revealed
+one ball at a time over 1.5 seconds (admin setting) with a tick per ball and a chime per hit, on the
+Casino channel of the volume mixer. **Instant bet** shows it all at once. Space bets.
+
+**Auto** mode: number of bets (0 = until stopped), on win and on loss (reset to the base bet, or
+increase by a percentage), stop on profit, stop on loss. Each auto bet is sent with its run ID and
+count, so the server can enforce the admin's maximum and the log shows the run.
+
+### The tables
+
+P(h hits with n picks) = C(n, h) · C(40 - n, 10 - h) / C(40, 10). For every (picks, risk) the
+table is built from those odds: risk sets the fewest hits that pay anything and the top prize (at a
+1 % edge), the steps between are a curve, and the lowest paying entry is solved so the expected
+return is exactly 1 - house edge. Prizes are rounded to tidy numbers, and the rounding is put back
+into the small prizes (under 10x) in whole basis points, so every table returns 1 - edge to within
+0.005 % of the bet and never more (tested at 0-10 % edges). The tops move with the edge. Payback is
+the same at every risk; risk only spreads it: Low pays small amounts often (from 2 hits of 10),
+High pays nothing for most hit counts (nothing under 6 hits of 10). Top prizes at 10 picks and 1 %:
+Classic 2,000x, Low 300x, Medium 5,000x, High 10,000x. The Control Panel shows every top.
+
+### Fairness
+
+The draw is a partial Fisher-Yates shuffle of 1..40 using the first 10 floats of the same
+HMAC-SHA256(serverSeed, `clientSeed:nonce:round`) as Plinkko: for ball i, swap position i with
+i + floor(f_i · (40 - i)). Keno and Plinkko share the player's seeds and nonce. The Provably Fair
+window has a Game picker: with Keno it repeats the draw, counts the hits of the numbers you enter,
+and compares it with the casino's result; Bet History's Verify fills it in.
+
+### Keno settings (Casino tab, Keno section)
+
+| Setting | Default |
+|---|---|
+| Keno is open | on |
+| House edge | 1 % (tables rescale to it) |
+| Risk levels offered | all four (at least one must stay) |
+| Picks | 1 to 10 |
+| Min bet / max bet | off / off |
+| Max payout per bet, bonuses included | off (the casino-wide cap also applies; the lower one wins) |
+| Auto-bet | allowed, no limit on bets per run |
+| Draw animation | 1,500 ms for all 10 balls |
+| Instant bet | players may use it |
+
+They save together (all or nothing), and each change is a `settings.keno<Name>` event and a
+"keno setting" line in the admin history. The section also shows Keno's takings for 24 hours,
+7 days, the current season and all time (bets, wagered, paid, bonuses, house won, real edge).
+
+Keno settles through the same code as every bet (`Casino.settleBet`): one transaction, the same
+ledger lines (`bet`, `payout`, `bonus`), 10 bets a second at most, never below zero, VIP and
+full-card bonuses on the profit as their own line, no play between seasons, and bet history and
+lobby stats scoped to the current season like Plinkko.
+
 ## Rules admins can change (Control Panel)
 
 - **Casino tab:** theme; house edge (default 1 %); max payout per drop (default off); the punch
@@ -127,7 +186,11 @@ fields, `component: "casino"`, `event`, `eventId`, `user`, ... Types: `player.jo
 `season.end` (with `reason`: `time` or `admin`), `season.reminder`, `theme.change`, `settings.<key>`.
 A `bet.settled` line has the request ID, IP, amount, rows, risk, path, slot, multiplier, payout,
 bonus, net, balances before and after, seed hash, client seed, nonce, house edge and whether the max
-payout capped it. A `season.end` line has the winner and the top 10.
+payout capped it. Keno's `bet.settled` has the same fields with `picks`, `pickCount`, `risk`,
+`drawn` (in order), `hits`, `hitCount` instead of rows, path and slot, plus `autoRun` and
+`autoIndex` for auto bets. Every line has `game`. Keno's `bet.rejected` reasons: `disabled`,
+`amount`, `minBet`, `maxBet`, `picks`, `risk`, `auto`, `autoLimit`, `season`, `rate`, `funds`.
+A `season.end` line has the winner and the top 10.
 
 To feed Loki and Grafana later, either:
 
