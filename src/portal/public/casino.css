@@ -60,6 +60,21 @@
 .pc .feature { background: linear-gradient(135deg, #2a0f5a, #5a1f86); padding: 14px 18px; color: #fff; display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; align-items: center; }
 .pc .feature .lbl { color: var(--gold); font: bold 13px Verdana; letter-spacing: 3px; grid-column: span 2; }
 .pc .feature .led { font-size: 36px; }
+/* The Featured Game spotlight in the lobby. */
+.pc .spot .badge { transform: none; font-size: 10px; }
+.pc .spotbody { display: grid; grid-template-columns: 170px 1fr; gap: 14px; padding: 12px 14px 6px; background: linear-gradient(135deg, #0b2a8a, #3a1f86); color: #fff; animation: pc-spot-in .45s ease-out; }
+.pc .spotbody .art { height: 110px; display: grid; place-items: center; border: 2px solid var(--gold); box-shadow: 0 0 10px #ffd70066; }
+.pc .spotname { font: bold 22px "Trebuchet MS"; color: var(--gold); text-shadow: 2px 2px #000; }
+.pc .spothook { font: bold 12px Verdana; color: #fff; background: var(--red); padding: 1px 6px; vertical-align: middle; letter-spacing: 1px; }
+.pc .spottext p { margin: 4px 0 8px; font-size: 12px; line-height: 1.45; }
+.pc .spottext .go { height: 30px; padding: 0 16px; font-size: 14px; }
+.pc .spotnav { display: flex; justify-content: center; align-items: center; gap: 6px; padding: 5px; background: linear-gradient(135deg, #0b2a8a, #3a1f86); }
+.pc .spotnav button { background: none; border: 0; color: #fff; cursor: pointer; font-size: 11px; padding: 2px 4px; }
+.pc .spotnav .dot { width: 10px; height: 10px; padding: 0; border-radius: 50%; border: 1px solid var(--gold); background: transparent; }
+.pc .spotnav .dot.on { background: var(--gold); }
+@keyframes pc-spot-in { from { opacity: 0; transform: translateX(14px); } }
+@media (prefers-reduced-motion: reduce) { .pc .spotbody { animation: none; } }
+@media (max-width: 560px) { .pc .spotbody { grid-template-columns: 1fr; } }
 .pc .roombar, .pc .roomfoot { display: flex; justify-content: space-between; padding: 5px 10px; }
 .pc .roombar { border-bottom: 1px solid var(--divider); } .pc .roomfoot { border-top: 1px solid var(--divider); }
 .pc .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; padding: 10px; }
@@ -181,6 +196,7 @@ body[data-casino-theme="christmas"] .pc .mini > h4 { text-shadow: 1px 1px #5a0b0
 body[data-casino-theme="christmas"] .pc .tp { background: linear-gradient(#2fa652, #0f7a32); }
 body[data-casino-theme="christmas"] .pc .tps h5 { background: linear-gradient(90deg, #fff, #cfe8d6); }
 body[data-casino-theme="christmas"] .pc .feature { background: linear-gradient(135deg, #0a3d1b, #146a31); }
+body[data-casino-theme="christmas"] .pc .spotbody, body[data-casino-theme="christmas"] .pc .spotnav { background: linear-gradient(135deg, #7a0f0b, #146a31); }
 body[data-casino-theme="christmas"] .pc .uc { background: repeating-linear-gradient(45deg, #c00 0 12px, #fff 12px 24px); }
 body[data-casino-theme="christmas"] .pc .foot::after { content: " ❄ Happy holidays from all of us at Polfwack Casino! ❄"; }
 body[data-casino-theme="christmas"] .pc .punch .card { background: #fff4f4; border-color: #b3201b; }

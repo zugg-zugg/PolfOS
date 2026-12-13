@@ -452,6 +452,11 @@ export class CasinoStore {
     )[0]!;
   }
 
+  /** Every game the player has ever bet on, in any season. */
+  gamesPlayed(userId: string): string[] {
+    return this.#all<{ game: string }>("SELECT DISTINCT game FROM bets WHERE user_id = ?", userId).map((r) => r.game);
+  }
+
   /** The richest players right now, for the season leaderboard. */
   richest(limit: number): { userId: string; name: string; balance: number }[] {
     return this.#all(

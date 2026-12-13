@@ -472,6 +472,8 @@ export class Casino {
         daily: this.#daily(p, t, s),
         dropsToday: stats.drops,
         bestTodayBp: stats.bestBp,
+        /** For the lobby's Featured Game, which starts on a game the player hasn't tried. */
+        gamesPlayed: this.#store.gamesPlayed(userId),
       },
       vipLevels: levels,
       season: season ? { name: season.name, startsAt: season.startsAt, endsAt: season.endsAt, startingCredits: season.startingCredits } : null,

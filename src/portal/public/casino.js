@@ -10,17 +10,31 @@ const BP = 10_000;
 const RISKS = [["low", "Low"], ["medium", "Medium"], ["high", "High"]];
 const KENO_RISKS = [["classic", "Classic"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]];
 const GAME_NAMES = { plinkko: "Plinkko", mines: "Mines", keno: "Keno" };
+/**
+ * Every game tile. A playable game has an `id` and the date it `added` (YYYY-MM-DD): the Game Room lists playable
+ * games newest first, so a new one lands at the top, and marks them NEW! for NEW_DAYS. `pitch` and `hook` are for
+ * the Featured Game spotlight, which rotates through the playable games.
+ */
 const GAMES = [
-  { id: "plinkko", name: "Plinkko", text: "Drop the chip, watch it bounce. Up to 310×!", art: plinkkoArt, bg: "var(--navy)", badge: "new" },
-  { id: "mines", name: "Mines", text: "Find the stars, dodge the mines. Cash out anytime!", art: minesArt, bg: "var(--felt)", badge: "new" },
+  { id: "plinkko", added: "2026-12-11", name: "Plinkko", text: "Drop the chip, watch it bounce. Up to 310×!", art: plinkkoArt, bg: "var(--navy)",
+    hook: "UP TO 310×", pitch: "Drop a chip through the pegs and watch it bounce into a prize slot. Pick 8 to 16 rows and Low, Medium or High risk: the edge slots pay up to 310×." },
+  { id: "mines", added: "2026-12-12", name: "Mines", text: "Find the stars, dodge the mines. Cash out anytime!", art: minesArt, bg: "var(--felt)",
+    hook: "CASH OUT ANYTIME", pitch: "Hide 1 to 24 mines on a 5×5 board, then turn tiles. Every star raises your multiplier. Cash out whenever you like, before you hit a mine!" },
+  { id: "keno", added: "2026-12-13", name: "Keno", text: "Pick up to 10 numbers, 10 balls drawn. Up to 10,000×!", art: kenoArt, bg: "var(--navy)",
+    hook: "UP TO 10,000×", pitch: "Pick up to 10 lucky numbers from 1 to 40, then watch 10 balls drop. Match them all on High risk for 10,000× your bet. Auto mode bets for you." },
   { name: "Blackjack", text: "Beat the dealer to 21. Blackjack pays 3:2.", art: () => cardsArt(), bg: "var(--felt)" },
   { name: "Hi-Lo", text: "Higher or lower? Build a streak, cash out anytime.", art: () => hiloArt(), bg: "var(--felt)" },
   { name: "Polfwack Slots", text: "3 reels, 5 lines.", art: () => slotsArt(), bg: "var(--navy)" },
   { name: "Roulette", text: "Single-zero European wheel.", art: () => h("div", { class: "wheel-art" }), bg: "var(--felt)" },
   { name: "Video Poker", text: "Jacks or Better. Hold, draw, win.", art: () => h("b", { style: "color:var(--gold);font:bold 13px Verdana" }, "ROYAL FLUSH"), bg: "var(--felt)" },
   { name: "Crash", text: "The multiplier climbs. Cash out before it crashes!", art: () => crashArt(), bg: "var(--navy)" },
-  { id: "keno", name: "Keno", text: "Pick up to 10 numbers, 10 balls drawn. Up to 10,000×!", art: kenoArt, bg: "var(--navy)", badge: "new" },
 ];
+const NEW_DAYS = 30;
+const isNew = (g) => Boolean(g.added) && Date.now() - Date.parse(`${g.added}T00:00:00Z`) < NEW_DAYS * 86_400_000;
+const PLAYABLE = GAMES.filter((g) => g.id).sort((a, b) => b.added.localeCompare(a.added));
+/** The Game Room order: playable games newest first, then the Coming Soon ones. */
+const ROOM = [...PLAYABLE, ...GAMES.filter((g) => !g.id)];
+const SPOT_MS = 8000;
 
 const num = (n) => Number(n).toLocaleString();
 /** Shown rounded on the board; the exact value is in the tooltip. */
@@ -226,7 +240,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
             if (id === "games") view.querySelector(".tiles")?.scrollIntoView({ behavior: "smooth" });
           } }, label))),
       h("div", { class: "ticker", "aria-hidden": "true" }, h("span", {},
-        `★ WELCOME TO POLFWACK CASINO, ${me.name.toUpperCase()} ★ ${data.theme === "christmas" ? "HAPPY HOLIDAYS! ★ " : ""}${data.season ? `${data.season.name.toUpperCase()} ENDS ${whenText(data.season.endsAt).toUpperCase()}: MOST CHIPS WINS` : "THE SEASON IS OVER: THE NEXT ONE STARTS SOON"} ★ NEW GAME: KENO — PICK 10, WIN UP TO 10,000× ★ NEW: MINES — CASH OUT ANYTIME ★ PLINKKO — UP TO 310× ★ EVERY BET IS PROVABLY FAIR ★ PUNCH YOUR DAILY CARD FOR FREE CHIPS ★ ${num(data.visits)} VISITS AND COUNTING ★`)),
+        `★ WELCOME TO POLFWACK CASINO, ${me.name.toUpperCase()} ★ ${data.theme === "christmas" ? "HAPPY HOLIDAYS! ★ " : ""}${data.season ? `${data.season.name.toUpperCase()} ENDS ${whenText(data.season.endsAt).toUpperCase()}: MOST CHIPS WINS` : "THE SEASON IS OVER: THE NEXT ONE STARTS SOON"} ★ ${PLAYABLE.map((g) => `${isNew(g) ? "NEW: " : ""}${g.name.toUpperCase()} — ${g.hook}`).join(" ★ ")} ★ EVERY BET IS PROVABLY FAIR ★ PUNCH YOUR DAILY CARD FOR FREE CHIPS ★ ${num(data.visits)} VISITS AND COUNTING ★`)),
     ];
   }
 
@@ -264,20 +278,66 @@ export function createCasinoLobby({ os, onSignedOut }) {
       h("div", { class: "feature" },
         h("div", { class: "lbl" }, "BIGGEST WIN TODAY"),
         h("div", { class: "led" }, top ? num(top.payout) : "0"),
-        h("button", { class: "go", type: "button", style: "height:40px;padding:0 24px;font-size:18px;justify-self:end", onclick: () => go("plinkko") }, "Play Plinkko Now! »"),
+        h("button", { class: "go", type: "button", style: "height:40px;padding:0 24px;font-size:18px;justify-self:end", onclick: () => go(GAME_NAMES[top?.game] ? top.game : "plinkko") }, `Play ${GAME_NAMES[top?.game] ?? "Plinkko"} Now! »`),
         h("div", { style: "grid-column:span 2" }, top ? `${top.name} hit ${exact(top.multiplierBp)} on ${GAME_NAMES[top.game] ?? top.game} today. Your turn!` : "No big wins yet today. Be the first!")));
   }
 
   function room() {
     return h("div", { class: "mini", style: "margin-top:12px" },
       h("h4", {}, h("span", {}, "Game Room")),
-      h("div", { class: "roombar" }, h("span", {}, "View: ", h("b", {}, "Large Icons")), h("span", {}, "Sort by: ", h("b", {}, "Most Popular"))),
-      h("div", { class: "tiles" }, GAMES.map((g) => h("div", { class: `tile${g.id ? "" : " soon"}` },
-        h("div", { class: "art", style: `background:${g.bg}` }, g.art(), g.badge ? h("span", { class: `badge ${g.badge}` }, "NEW!") : null),
+      h("div", { class: "roombar" }, h("span", {}, "View: ", h("b", {}, "Large Icons")), h("span", {}, "Sort by: ", h("b", {}, "Newest"))),
+      h("div", { class: "tiles" }, ROOM.map((g) => h("div", { class: `tile${g.id ? "" : " soon"}` },
+        h("div", { class: "art", style: `background:${g.bg}` }, g.art(), isNew(g) ? h("span", { class: "badge new" }, "NEW!") : null),
         h("h6", {}, g.name), h("p", {}, g.text),
         h("button", { class: "go", type: "button", disabled: !g.id, onclick: () => g.id && go(g.id) }, g.id ? "Play Now!" : "Coming Soon")))),
-      h("div", { class: "roomfoot" }, h("span", {}, `${GAMES.length} object(s)`), h("span", {}, "More games coming soon!")));
+      h("div", { class: "roomfoot" }, h("span", {}, `${ROOM.length} object(s)`), h("span", {}, "More games coming soon!")));
   }
+
+  // ---- Featured Game: rotates through the playable games, starting on one this player hasn't tried yet.
+  let spotIndex = -1;
+  let spotHeld = false;
+  let spotEl = null;
+  function spotlight() {
+    const tried = new Set(data.me.gamesPlayed ?? []);
+    if (spotIndex < 0) {
+      // On arrival: the newest game they haven't played, or else a random one.
+      const untried = PLAYABLE.findIndex((g) => !tried.has(g.id));
+      spotIndex = untried >= 0 ? untried : Math.floor(Math.random() * PLAYABLE.length);
+    }
+    const g = PLAYABLE[spotIndex];
+    const flag = !tried.has(g.id) ? "YOU HAVEN'T TRIED THIS YET!" : isNew(g) ? "BRAND NEW GAME!" : "STAFF PICK!";
+    const show = (i) => {
+      sound.click();
+      spotIndex = (i + PLAYABLE.length) % PLAYABLE.length;
+      redrawSpot();
+    };
+    spotEl = h("div", { class: "mini spot", style: "margin-bottom:12px", onmouseenter: () => (spotHeld = true), onmouseleave: () => (spotHeld = false),
+      onfocusin: () => (spotHeld = true), onfocusout: () => (spotHeld = false) },
+      h("h4", {}, h("span", {}, "★ Featured Game ★"), h("span", { class: "badge hot" }, flag)),
+      h("div", { class: "spotbody", "aria-live": "polite" },
+        h("div", { class: "art", style: `background:${g.bg}` }, g.art()),
+        h("div", { class: "spottext" },
+          h("div", { class: "spotname" }, g.name, " ", h("span", { class: "spothook" }, g.hook)),
+          h("p", {}, g.pitch),
+          h("button", { class: "go", type: "button", onclick: () => go(g.id) }, `Play ${g.name} Now! »`))),
+      h("div", { class: "spotnav" },
+        h("button", { type: "button", "aria-label": "Previous game", onclick: () => show(spotIndex - 1) }, "◄"),
+        PLAYABLE.map((x, i) => h("button", { type: "button", class: `dot${i === spotIndex ? " on" : ""}`, "aria-label": x.name, title: x.name, onclick: () => show(i) })),
+        h("button", { type: "button", "aria-label": "Next game", onclick: () => show(spotIndex + 1) }, "►")));
+    return spotEl;
+  }
+  /** Swaps just the spotlight, so rotating never redraws (or scrolls) the rest of the lobby. */
+  function redrawSpot() {
+    if (!spotEl?.isConnected) return;
+    const held = spotHeld;
+    spotEl.replaceWith(spotlight());
+    spotHeld = held;
+  }
+  const spotTimer = setInterval(() => {
+    if (spotHeld || document.hidden || !spotEl?.isConnected || PLAYABLE.length < 2) return;
+    spotIndex = (spotIndex + 1) % PLAYABLE.length;
+    redrawSpot();
+  }, SPOT_MS);
 
   function side() {
     const digits = String(data.visits).padStart(7, "0").split("");
@@ -426,7 +486,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
         h("h3", {}, "Keno"), "Pick 1 to 10 numbers from 1 to 40 (or press Auto Pick), choose a risk level, and bet. The casino draws 10 numbers; the more of yours it draws, the more you win. The table under the board shows what each number of hits pays for your picks and risk. Low risk pays small amounts often; High pays nothing for most hit counts but a lot for the rare big ones. Every risk level returns the same over many bets: about 99 %. Auto mode places bets for you, with on-win and on-loss bet changes and stop-on-profit and loss limits.",
         h("h3", {}, "Provably fair"), "Before you play you see a fingerprint (hash) of the casino's secret seed. You can set your own seed too. When you change seeds the old secret is revealed, and anyone can recompute every drop made with it in the Provably Fair window."));
     }
-    return [seasonClock(), punchCard(), feature(), room()];
+    return [seasonClock(), spotlight(), punchCard(), feature(), room()];
   }
 
   function render() {
@@ -448,6 +508,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
       closed = true;
       clearInterval(timer);
       clearInterval(ticker);
+      clearInterval(spotTimer);
       unwatch();
       if (shared.lobby?.refresh) shared.lobby = null;
     },

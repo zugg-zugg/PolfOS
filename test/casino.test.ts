@@ -353,6 +353,8 @@ test("seasons: stopping one early saves the standings and the winner and pauses 
   assert.deepEqual([me.daily.day, me.daily.ready, me.daily.fullCard.until], [0, true, null], "the punch card and the full-card bonus reset");
   assert.equal(c.bets("p", 50).length, 0, "history shows this season only");
   assert.equal(c.lobby("p").me!.dropsToday, 0);
+  assert.deepEqual(me.gamesPlayed, ["plinkko"], "games tried carry over, for the lobby's Featured Game");
+  assert.deepEqual(c.lobby("q").me!.gamesPlayed, []);
   c.enter(player("s"));
   assert.equal(c.balance("s"), 1000, "players who join mid-season get the starting chips");
   assert.equal(c.punch("p").day, 1);
