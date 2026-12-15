@@ -33,8 +33,8 @@ Settled with the owner on 2026-12-15. The builder must not change these.
   JWT auth can't cap live channels, revoke keys or log publish attempts. MediaMTX posts every
   publish and read to the portal's **relay-auth listener**, a second small HTTP server in the portal
   container (`RELAY_AUTH_PORT`, default 8097), reached over Tailscale at
-  `http://<Unraid Tailscale IP>:8097/relay-auth/<RELAY_AUTH_SECRET>`. The secret in the path, and
-  the source address having to be in `100.64.0.0/10` (or loopback, for tests), keep anyone else out.
+  `http://<Unraid Tailscale IP>:8097/relay-auth/<RELAY_AUTH_SECRET>`. The 256-bit secret in the path keeps
+  anyone else out. (Docker hides the real source address, so it can't be checked.)
   It answers:
   - **read** of `live` or `bustin/<channel>`: the `token` (or `password`) must be a portal-signed
     ES256 JWT that hasn't expired and grants `read` on that path. 200 with `{"expireAt": <its exp>}`.
@@ -52,7 +52,8 @@ Settled with the owner on 2026-12-15. The builder must not change these.
   a broadcast; one that goes away ends it. Reset key and admin "End stream" kick the connection
   with `POST /v3/rtmpconns/kick/<id>`.
 - **No transcoding.** Viewers get what OBS sends. The dashboard shows recommended OBS settings:
-  H.264 (x264 or NVENC), AAC 160 kbps, 2,500–4,500 kbps, keyframe interval 2 s, 720p or 1080p at 30 fps.
+  H.264 (x264 or NVENC), **B-frames 0** (the relay rejects reordered frames; x264 options `bframes=0`),
+  AAC 160 kbps, 2,500–4,500 kbps, keyframe interval 2 s, 720p or 1080p at 30 fps.
 - **Viewer count** is people with the channel page open and playing, reported like `/api/watching`
   (a beat every 30 s), not the relay's reader count.
 
@@ -150,7 +151,7 @@ emote counts (5 free, 10 sub), size limits, chat retention (180 days), house cut
 
 ## Steps
 
-### [ ] 1. Relay: HTTP auth, RTMP input, Bustin paths, API (`relay/`)
+### [x] 1. Relay: HTTP auth, RTMP input, Bustin paths, API (`relay/`)
 `mediamtx.yml`: `authMethod: http`, `authHTTPAddress` from `RELAY_AUTH_URL` in `.env`;
 `rtmp: true` on `:1935`; `api: true` on `${TAILSCALE_IP}:9997`; path `~^bustin/[a-z0-9_]{3,25}$`
 with `source: publisher`; HLS origins unchanged. `relay/README.md`: new `.env` keys, `ufw allow

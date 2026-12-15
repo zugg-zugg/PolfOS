@@ -1,5 +1,5 @@
-# The relay on the VPS: takes one stream from the Unraid streamer over Tailscale
-# and serves it to signed-in viewers over HTTPS. See relay/README.md.
+# The relay on the VPS: takes PolfwackTV from the Unraid streamer over Tailscale and
+# Bustin.tv channels from OBS, and serves them to signed-in viewers over HTTPS. See relay/README.md.
 name: polfwack-relay
 
 services:
@@ -12,6 +12,9 @@ services:
     restart: unless-stopped
     environment:
       MTX_SRTADDRESS: "${TAILSCALE_IP:?set TAILSCALE_IP in .env}:8890"
+      # The portal's relay-auth listener, over Tailscale. Ignored by mediamtx.test.yml.
+      MTX_AUTHHTTPADDRESS: "${RELAY_AUTH_URL:?set RELAY_AUTH_URL in .env}"
+      MTX_APIADDRESS: "${TAILSCALE_IP}:9997"
     volumes:
       - ./${RELAY_CONFIG:-mediamtx.yml}:/config/mediamtx.yml:ro
       # The image has no CA certificates, so borrow the VPS's: MediaMTX needs them
