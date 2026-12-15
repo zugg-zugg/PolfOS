@@ -203,6 +203,51 @@ export class BustinStore {
     return this.#all<{ n: number }>("SELECT count(*) AS n FROM bustin_follows WHERE channel = ?", channel)[0]!.n;
   }
 
+  // ---- chips: donations and subs ----
+
+  /** Chips this person gave (donations and subs) since then. */
+  givenSince(userId: string, since: number): number {
+    return this.#all<{ s: number }>(
+      `SELECT coalesce((SELECT sum(amount) FROM bustin_donations WHERE from_user = ? AND at > ?), 0)
+            + coalesce((SELECT sum(price) FROM bustin_subs WHERE user_id = ? AND at > ?), 0) AS s`,
+      userId, since, userId, since,
+    )[0]!.s;
+  }
+
+  addDonation(d: { channel: string; fromUser: string; amount: number; cut: number; net: number; message: string; seasonId: number }, at: number): number {
+    return Number(this.#run(
+      "INSERT INTO bustin_donations (channel, from_user, amount, cut, net, message, season_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      d.channel, d.fromUser, d.amount, d.cut, d.net, d.message, d.seasonId, at,
+    ).lastInsertRowid);
+  }
+
+  addSub(s: { channel: string; userId: string; seasonId: number; price: number; cut: number; net: number }, at: number): number {
+    return Number(this.#run(
+      "INSERT INTO bustin_subs (channel, user_id, season_id, price, cut, net, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      s.channel, s.userId, s.seasonId, s.price, s.cut, s.net, at,
+    ).lastInsertRowid);
+  }
+
+  isSub(userId: string, channel: string, seasonId: number): boolean {
+    return this.#all("SELECT 1 FROM bustin_subs WHERE user_id = ? AND channel = ? AND season_id = ?", userId, channel, seasonId).length > 0;
+  }
+
+  /** The channels this person subscribes to this season. */
+  subscriptions(userId: string, seasonId: number): string[] {
+    return this.#all<{ channel: string }>("SELECT channel FROM bustin_subs WHERE user_id = ? AND season_id = ?", userId, seasonId).map((r) => r.channel);
+  }
+
+  subCount(channel: string, seasonId: number): number {
+    return this.#all<{ n: number }>("SELECT count(*) AS n FROM bustin_subs WHERE channel = ? AND season_id = ?", channel, seasonId)[0]!.n;
+  }
+
+  /** What a channel took in this season, for its dashboard. */
+  earnings(channel: string, seasonId: number): { donations: number; donated: number; subs: number; subbed: number } {
+    const d = this.#all<{ n: number; s: number }>("SELECT count(*) AS n, coalesce(sum(net), 0) AS s FROM bustin_donations WHERE channel = ? AND season_id = ?", channel, seasonId)[0]!;
+    const s = this.#all<{ n: number; s: number }>("SELECT count(*) AS n, coalesce(sum(net), 0) AS s FROM bustin_subs WHERE channel = ? AND season_id = ?", channel, seasonId)[0]!;
+    return { donations: d.n, donated: d.s, subs: s.n, subbed: s.s };
+  }
+
   // ---- names, from the casino's players ----
 
   name(userId: string): string | undefined {

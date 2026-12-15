@@ -176,7 +176,7 @@ Ledger kinds `bustin_give`, `bustin_get`. Settings keys `bustinMaxLive`, `bustin
 Create and edit channels, keys, overlay keys, the relay-auth publish check, the MediaMTX poller
 (start/end broadcasts, kick), viewer beats, follows, the `#event` logger. Tests.
 
-### [ ] 5. Chips: Bustin On and subs
+### [x] 5. Chips: Bustin On and subs
 `donate()` and `subscribe()` in one casino transaction with the cut, limit, season and self checks.
 Tests: books balance, limit across both, season end ends subs, refusals logged.
 
