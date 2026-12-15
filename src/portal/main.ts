@@ -11,6 +11,7 @@ import { BlackjackGame } from "../casino/blackjack-game.ts";
 import { MinesGame } from "../casino/mines-game.ts";
 import { securityFromEnv } from "../web/security.ts";
 import { Discord } from "./discord.ts";
+import { Bustin, mediamtxApi } from "../bustin/bustin.ts";
 import { createRelayAuthServer } from "./relay-auth.ts";
 import { createPortalServer } from "./server.ts";
 import { Viewers } from "./viewers.ts";
@@ -54,6 +55,8 @@ try {
     logDir: env("LOG_DIR", ""),
     // Optional until the relay uses HTTP auth: the secret in the relay-auth listener's address.
     relayAuthSecret: env("RELAY_AUTH_SECRET", ""),
+    // The relay's API over Tailscale, for Bustin.tv's live state: http://<VPS Tailscale IP>:9997
+    relayApiUrl: env("RELAY_API_URL", ""),
     tls: security.tls
       ? { cert: readFileSync(security.tls.cert), key: readFileSync(security.tls.key) }
       : undefined,
@@ -61,6 +64,8 @@ try {
   if (config.relayAuthSecret && !/^[0-9a-f]{64}$/.test(config.relayAuthSecret)) {
     throw new Error("RELAY_AUTH_SECRET must be 64 hex characters: make one with openssl rand -hex 32");
   }
+  if (config.relayApiUrl && !config.relayAuthSecret) throw new Error("RELAY_API_URL needs RELAY_AUTH_SECRET too");
+  if (config.relayApiUrl) new URL(config.relayApiUrl);
 } catch (error) {
   await settingsWrong(error);
 }
@@ -91,6 +96,14 @@ mines.startSweeper();
 // Blackjack plays out rounds left alone past its stale timeout.
 const blackjack = new BlackjackGame({ store: casinoStore, casino, log });
 blackjack.startSweeper();
+// Bustin.tv: live channels from OBS. Live state comes from the relay's API when RELAY_API_URL is set.
+const bustin = new Bustin({
+  casino,
+  casinoStore,
+  log,
+  relay: c.relayApiUrl ? mediamtxApi(c.relayApiUrl, c.relayAuthSecret) : undefined,
+});
+bustin.startPoller();
 const key = loadSigningKey(env("SIGNING_KEY_FILE", "/data/portal-signing-key.pem"));
 const server = createPortalServer({
   store,
@@ -126,7 +139,7 @@ server.listen(port, () =>
 );
 
 // The relay asks here about every viewer and streamer. Off until RELAY_AUTH_SECRET is set.
-const relayAuth = c.relayAuthSecret ? createRelayAuthServer({ key, secret: c.relayAuthSecret, log }) : undefined;
+const relayAuth = c.relayAuthSecret ? createRelayAuthServer({ key, secret: c.relayAuthSecret, log, publish: bustin.publish }) : undefined;
 if (relayAuth) {
   const authPort = Number(env("RELAY_AUTH_LISTEN_PORT", "8097"));
   relayAuth.listen(authPort, () => log.info({ port: authPort }, "relay-auth listener ready"));
@@ -140,6 +153,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const) {
     server.close();
     server.closeAllConnections();
     relayAuth?.close();
+    bustin.stop();
     store.close();
     process.exit(0);
   });

@@ -43,7 +43,9 @@ Settled with the owner on 2026-12-15. The builder must not change these.
     SRT password, as now). Only over `srt`.
   - **publish** of `bustin/<channel>`: protocol `rtmp`, the `key` query value must hash to that
     channel's key hash, the channel must not be disabled by an admin, and fewer than `bustinMaxLive`
-    other channels may be live. A channel already live gets 409 (no second encoder).
+    other channels may be live (counting ones allowed in the last 15 s that the poller hasn't seen yet).
+    A second connection with the right key replaces the first (MediaMTX's default), so OBS can
+    reconnect after a dropped connection.
   - Anything else: 403. Every answer except reads is logged (see Logging). Reads aren't logged one
     by one, because HLS readers can be checked on every request.
 - **Live state** comes from polling MediaMTX's API (`GET /v3/paths/list`) every 5 s over
@@ -114,14 +116,14 @@ Settled with the owner on 2026-12-15. The builder must not change these.
   and shows in the Control Panel takings.
 
 ### Logging (owner's requirement)
-Every Bustin.tv action writes an append-only row to the casino `events` table **and** a pino JSON
+Every Bustin.tv action writes an append-only row to the casino `events` table (type `bustin.<event>`) **and** a pino JSON
 line with `component: "bustin"`, `event`, `eventId`, `user`, `channel` and the details, like the
 casino's events. It can be read in the Control Panel's Logs page, `/data/logs/portal.log`, and
 `GET /api/admin/bustin/events?after=<id>`.
 
 - **Streaming:** `channel.create`, `channel.edit` (before/after), `channel.key.reset`,
   `channel.overlay.reset`, `channel.disable` / `channel.enable` (admin), `relay.publish` (allowed or
-  refused, with `reason`: `key`, `disabled`, `full`, `already-live`, `protocol`, `unknown-channel`,
+  refused, with `reason`: `key`, `disabled`, `full`, `unknown-channel`,
   plus IP and protocol), `stream.start` (path, video codec, size, fps, audio codec),
   `stream.end` (duration, `reason`: `ended`, `kicked`, `key-reset`, `admin`, peak viewers, bytes
   received), `stream.kick` (admin), `relay.api.error`.
@@ -170,7 +172,7 @@ Tests: every allow and refuse case above.
 Ledger kinds `bustin_give`, `bustin_get`. Settings keys `bustinMaxLive`, `bustinHouseCutBp`,
 `bustinDailyGiveLimit`, `bustinMinDonation`, `bustinSubMin`, `bustinSubMax`.
 
-### [ ] 4. `src/bustin/bustin.ts`: channels, keys, live state, events
+### [x] 4. `src/bustin/bustin.ts`: channels, keys, live state, events
 Create and edit channels, keys, overlay keys, the relay-auth publish check, the MediaMTX poller
 (start/end broadcasts, kick), viewer beats, follows, the `#event` logger. Tests.
 

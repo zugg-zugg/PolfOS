@@ -173,6 +173,7 @@ nano .env      # RELAY_AUTH_URL=http://<Unraid Tailscale IP>:8097/relay-auth/<th
 ufw allow 1935/tcp comment 'Bustin.tv OBS input'
 ufw allow in on tailscale0 to any port 9997 proto tcp comment 'relay API, tailnet only'
 docker compose up -d
+docker compose restart caddy   # picks up the Caddyfile's new /bustin/ route
 ```
 
 **Check it.** In the relay logs, look for `[RTMP] listener opened on :1935` and

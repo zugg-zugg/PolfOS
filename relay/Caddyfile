@@ -19,8 +19,12 @@
 		-Server
 	}
 
-	# Only the stream. MediaMTX checks every request's sign-in itself.
+	# Only the streams: PolfwackTV and Bustin.tv channels. MediaMTX has the portal check
+	# every request's sign-in.
 	handle /live/* {
+		reverse_proxy 127.0.0.1:8888
+	}
+	handle /bustin/* {
 		reverse_proxy 127.0.0.1:8888
 	}
 	handle {
