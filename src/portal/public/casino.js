@@ -5,6 +5,7 @@
 import { api, fill, h } from "./lib.js";
 import * as sound from "./sounds.js";
 import { createMinesVerifier, minesArt, mult as minesMult } from "./mines.js";
+import { createBlackjackVerifier } from "./blackjack.js";
 
 const BP = 10_000;
 const RISKS = [["low", "Low"], ["medium", "Medium"], ["high", "High"]];
@@ -19,9 +20,10 @@ const GAMES = [
     hook: "UP TO 310×", pitch: "Drop a chip through the pegs and watch it bounce into a prize slot. Pick 8 to 16 rows and Low, Medium or High risk: the edge slots pay up to 310×." },
   { id: "mines", added: "2026-12-12", name: "Mines", text: "Find the stars, dodge the mines. Cash out anytime!", art: minesArt, bg: "var(--felt)",
     hook: "CASH OUT ANYTIME", pitch: "Hide 1 to 24 mines on a 5×5 board, then turn tiles. Every star raises your multiplier. Cash out whenever you like, before you hit a mine!" },
+  { id: "blackjack", added: "2026-12-15", name: "Blackjack", text: "Beat the dealer to 21. Blackjack pays 3:2.", art: () => cardsArt(), bg: "var(--felt)",
+    hook: "BLACKJACK PAYS 3:2", pitch: "Beat the dealer to 21 without going over. Double down, split up to 4 hands, and take insurance when the dealer shows an ace." },
   { id: "keno", added: "2026-12-13", name: "Keno", text: "Pick up to 10 numbers, 10 balls drawn. Up to 10,000×!", art: kenoArt, bg: "var(--navy)",
     hook: "UP TO 10,000×", pitch: "Pick up to 10 lucky numbers from 1 to 40, then watch 10 balls drop. Match them all on High risk for 10,000× your bet. Auto mode bets for you." },
-  { name: "Blackjack", text: "Beat the dealer to 21. Blackjack pays 3:2.", art: () => cardsArt(), bg: "var(--felt)" },
   { name: "Hi-Lo", text: "Higher or lower? Build a streak, cash out anytime.", art: () => hiloArt(), bg: "var(--felt)" },
   { name: "Polfwack Slots", text: "3 reels, 5 lines.", art: () => slotsArt(), bg: "var(--navy)" },
   { name: "Roulette", text: "Single-zero European wheel.", art: () => h("div", { class: "wheel-art" }), bg: "var(--felt)" },
@@ -484,6 +486,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
         h("h3", {}, "Plinkko"), "Pick a bet, a risk level and 8 to 16 rows, then drop the ball. Each peg sends it left or right with even odds, and the slot it lands in pays that multiple of your bet. Edge slots pay most and are hit least. The house keeps about 1 % over many drops.",
         h("h3", {}, "Mines"), "Pick a bet and 1 to 24 mines hidden on a 5×5 board, then turn tiles one at a time. Each star raises the multiplier; a mine loses the bet. Cash out whenever you like. More mines pay more per tile. Leave a round alone too long and it is cashed out for you (or your bet comes back if you hadn't turned a tile).",
         h("h3", {}, "Keno"), "Pick 1 to 10 numbers from 1 to 40 (or press Auto Pick), choose a risk level, and bet. The casino draws 10 numbers; the more of yours it draws, the more you win. The table under the board shows what each number of hits pays for your picks and risk. Low risk pays small amounts often; High pays nothing for most hit counts but a lot for the rare big ones. Every risk level returns the same over many bets: about 99 %. Auto mode places bets for you, with on-win and on-loss bet changes and stop-on-profit and loss limits.",
+        h("h3", {}, "Blackjack"), "Bet and press Deal. Get closer to 21 than the dealer without going over. Picture cards count 10 and aces 1 or 11. Hit takes a card, Stand keeps your hand, Double doubles your bet for exactly one more card, and Split turns a pair into two hands (up to 4; split aces get one card each). Blackjack pays 3 to 2, other wins 1 to 1, and a tie gets your bet back. The dealer stands on soft 17 and checks for blackjack first. When the dealer shows an ace you can buy insurance for half your bet; it pays 2 to 1 if the dealer has blackjack. Cards come from an endless deck, so counting cards doesn't help. Blackjack's house edge comes from its rules: about 0.5 % with perfect play. Leave a round too long and your hands stand for you.",
         h("h3", {}, "Provably fair"), "Before you play you see a fingerprint (hash) of the casino's secret seed. You can set your own seed too. When you change seeds the old secret is revealed, and anyone can recompute every drop made with it in the Provably Fair window."));
     }
     return [seasonClock(), spotlight(), punchCard(), feature(), room()];
@@ -859,6 +862,7 @@ export function createFairness({ os, onSignedOut }) {
   };
   const out = h("div", { class: "out" }, "Fill in a revealed server seed and press Verify.");
   const minesBox = createMinesVerifier();
+  const blackjackBox = createBlackjackVerifier();
   let tables = null;
   let keno = null;
   const rowsRow = h("div", { class: "row" }, "Rows / risk:", h("div", { style: "display:flex;gap:4px" }, v.rows, v.risk));
@@ -887,7 +891,8 @@ export function createFairness({ os, onSignedOut }) {
       kenoRow,
       h("div", { style: "display:flex;justify-content:flex-end" }, h("button", { class: "btn23", type: "button", onclick: verify }, "Verify")),
       out),
-    minesBox.el);
+    minesBox.el,
+    blackjackBox.el);
 
   async function load() {
     try {
@@ -916,6 +921,7 @@ export function createFairness({ os, onSignedOut }) {
         v.server.value = r.revealed.serverSeed;
         v.client.value = r.revealed.clientSeed;
         minesBox.seeds(r.revealed.serverSeed, r.revealed.clientSeed);
+        blackjackBox.seeds(r.revealed.serverSeed, r.revealed.clientSeed);
       }
       await load();
       shared.plinkko?.refresh();
@@ -975,6 +981,7 @@ export function createFairness({ os, onSignedOut }) {
     const b = shared.verify;
     if (!b) return;
     if (b.game === "mines") return minesBox.prefill(b);
+    if (b.game === "blackjack") return blackjackBox.prefill(b);
     v.server.value = b.serverSeed ?? "";
     v.client.value = b.clientSeed;
     v.nonce.value = String(b.nonce);
@@ -1031,6 +1038,8 @@ export function createHistory({ os, onSignedOut }) {
         h("td", { class: "n" }, num(b.amount)),
         h("td", {}, b.game === "mines"
           ? `Mines ${b.detail.mines} · ${b.detail.outcome === "bust" ? "hit a mine" : `${b.detail.revealed.length} safe`}`
+          : b.game === "blackjack"
+            ? `Blackjack · ${b.detail.hands.map((x) => x.result).join(", ")}${b.detail.insurance ? " · insured" : ""}`
           : b.game === "keno"
             ? `Keno · ${b.detail.hits.length}/${b.detail.picks.length} hits · ${b.detail.risk}`
             : `Plinkko ${b.detail.rows} · ${b.detail.risk}`),
@@ -1039,7 +1048,7 @@ export function createHistory({ os, onSignedOut }) {
         h("td", { class: `n ${net >= 0 ? "won" : "lost"}` }, `${net >= 0 ? "+" : "−"}${num(Math.abs(net))}`),
         h("td", {}, h("button", { class: "link", type: "button", onclick: () => verifyBet(os, b) }, "Verify"))));
     }
-    if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 7 }, "No bets yet. Go play Plinkko, Mines or Keno!")));
+    if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 7 }, "No bets yet. Go play Plinkko, Mines, Keno or Blackjack!")));
   }
   const unwatch = watchTheme();
   void load(false);

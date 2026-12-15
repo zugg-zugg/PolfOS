@@ -16,7 +16,7 @@ desktop ("PolfOS 2000", Windows XP era) with windows, a taskbar and desktop icon
 - **PolfIM**: an instant messenger with a buddy list, away messages and a lobby chat.
 - **PolfNet Navigator**: an old-style browser window showing the casino wiki.
 - **Control Panel**: admin settings. Only members with the `ADMIN_DISCORD_ROLE` Discord role can use it.
-- **Polfwack Casino**: a play-money casino with Plinkko, Mines and Keno so far, plus more planned.
+- **Polfwack Casino**: a play-money casino with Plinkko, Mines, Keno and Blackjack so far, plus more planned.
 
 The Discord bot (`src/bot/`) handles slash commands for the TV. The older **Discord casino bot** is a
 separate project in a separate repo (`polfwack-casino`). Don't change it from here.
@@ -46,6 +46,8 @@ separate project in a separate repo (`polfwack-casino`). Don't change it from he
    PolfNet Navigator (not Netscape). All art is drawn in code (SVG or CSS) or supplied by the owner.
 4. **One house edge for the whole casino** (default 1 %, i.e. 99 % return), set in the Control Panel.
    Every game scales its payout tables to it. Games never get their own edge setting.
+   **Exception:** Blackjack pays the classic 3:2 and 1:1 and its edge comes from its rules (about 0.5 %);
+   the owner chose this. Don't scale it.
 5. **Provably fair:** every outcome is decided on the server from the player's seeds and must be
    repeatable in the browser's Provably Fair window.
 6. **No bet limits** by default. A max payout per bet exists as an admin setting that is off by default.
@@ -79,13 +81,13 @@ src/core/       shared config, the main SQLite store, the library, logging, JWT 
 src/web/        the old LAN admin page (kept as a fallback)
 src/portal/     the PolfOS site: server.ts (HTTP, sessions, routes), discord.ts (OAuth),
                 admin.ts, messenger.ts, viewers.ts,
-                casino-routes.ts, mines-routes.ts, keno-routes.ts (casino APIs)
+                casino-routes.ts, mines-routes.ts, keno-routes.ts, blackjack-routes.ts (casino APIs)
 src/portal/public/  browser code: app.js (the desktop and window list), lib.js (h(), api()),
                 casino.js/.css (lobby, Plinkko, Provably Fair, Bet History, themes),
-                mines.js/.css, keno.js/.css, admin*.js (Control Panel), sounds.js, casino-wiki.js
+                mines.js/.css, keno.js/.css, blackjack.js/.css, admin*.js (Control Panel), sounds.js, casino-wiki.js
 src/casino/     casino logic: casino.ts (bets, ledger, seasons, VIP, punch card, settings, events),
                 store.ts (the casino's own SQLite file), fair.ts (seeds and random floats),
-                plinkko.ts, keno.ts, mines.ts + mines-game.ts
+                plinkko.ts, keno.ts, mines.ts + mines-game.ts, blackjack.ts + blackjack-game.ts
 test/           one *.test.ts per area, e.g. casino.test.ts, keno.test.ts, mines.test.ts
 docs/casino-previews/  the owner's design references for the casino look
 ```
