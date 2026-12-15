@@ -56,7 +56,39 @@ export interface ChatRow {
   deletedBy: string | null;
 }
 
+export type EmoteTier = "free" | "sub";
+
+export interface Emote {
+  id: number;
+  channel: string;
+  code: string;
+  tier: EmoteTier;
+  type: "png" | "gif";
+  bytes: number;
+  width: number;
+  height: number;
+  sha256: string;
+  createdAt: number;
+  deletedAt: number | null;
+  deletedBy: string | null;
+}
+
 type Row = Record<string, unknown>;
+
+const emoteOf = (r: Row): Emote => ({
+  id: r.id as number,
+  channel: r.channel as string,
+  code: r.code as string,
+  tier: r.tier as EmoteTier,
+  type: r.type as "png" | "gif",
+  bytes: r.bytes as number,
+  width: r.width as number,
+  height: r.height as number,
+  sha256: r.sha256 as string,
+  createdAt: r.created_at as number,
+  deletedAt: (r.deleted_at as number | null) ?? null,
+  deletedBy: (r.deleted_by as string | null) ?? null,
+});
 
 const chatOf = (r: Row): ChatRow => ({
   id: r.id as number,
@@ -386,6 +418,71 @@ export class BustinStore {
       userId: (r.user_id as string | null) ?? null,
       data: JSON.parse(r.data as string) as Record<string, unknown>,
     }));
+  }
+
+  // ---- emotes ----
+
+  addEmote(e: { channel: string; code: string; tier: EmoteTier; type: "png" | "gif"; bytes: number; width: number; height: number; sha256: string }, at: number): Emote {
+    const id = Number(this.#run(
+      "INSERT INTO bustin_emotes (channel, code, tier, type, bytes, width, height, sha256, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      e.channel, e.code, e.tier, e.type, e.bytes, e.width, e.height, e.sha256, at,
+    ).lastInsertRowid);
+    return this.emote(id)!;
+  }
+
+  emote(id: number): Emote | undefined {
+    const r = this.#all("SELECT * FROM bustin_emotes WHERE id = ?", id)[0];
+    return r && emoteOf(r);
+  }
+
+  /** A channel's emotes in use. */
+  emotes(channel: string): Emote[] {
+    return this.#all("SELECT * FROM bustin_emotes WHERE channel = ? AND deleted_at IS NULL ORDER BY tier, code", channel).map(emoteOf);
+  }
+
+  codeTaken(code: string): boolean {
+    return this.#all("SELECT 1 FROM bustin_emotes WHERE code = ? AND deleted_at IS NULL", code).length > 0;
+  }
+
+  /** Emotes this person may use in this channel: its free ones, and sub ones of channels they sub to (or own). */
+  usableEmotes(userId: string | null, channel: string, seasonId: number | null): Emote[] {
+    return this.#all(
+      `SELECT * FROM bustin_emotes WHERE deleted_at IS NULL AND (
+         (tier = 'free' AND channel = ?)
+         OR (tier = 'sub' AND (channel = ? OR channel IN (SELECT channel FROM bustin_subs WHERE user_id = ? AND season_id = ?)))
+       )`,
+      channel, userId ?? "", userId ?? "", seasonId ?? -1,
+    ).map(emoteOf);
+  }
+
+  deleteEmote(id: number, by: string, at: number): boolean {
+    return this.#run("UPDATE bustin_emotes SET deleted_at = ?, deleted_by = ? WHERE id = ? AND deleted_at IS NULL", at, by, id).changes > 0;
+  }
+
+  addEmoteReport(emoteId: number, userId: string, reason: string, at: number): boolean {
+    return this.#run("INSERT OR IGNORE INTO bustin_emote_reports (emote_id, user_id, reason, at) VALUES (?, ?, ?, ?)", emoteId, userId, reason, at).changes > 0;
+  }
+
+  /** Emotes with open reports, most reported first, for admins. */
+  reportedEmotes(): (Emote & { channelName: string; reports: { userId: string; name: string; reason: string; at: number }[] })[] {
+    const rows = this.#all<{ emote_id: number; user_id: string; name: string | null; reason: string; at: number }>(
+      `SELECT r.emote_id, r.user_id, p.name, r.reason, r.at FROM bustin_emote_reports r
+       LEFT JOIN players p ON p.user_id = r.user_id WHERE r.resolved_at IS NULL ORDER BY r.at`,
+    );
+    const byEmote = new Map<number, { userId: string; name: string; reason: string; at: number }[]>();
+    for (const r of rows) {
+      const list = byEmote.get(r.emote_id) ?? [];
+      list.push({ userId: r.user_id, name: r.name ?? r.user_id, reason: r.reason, at: r.at });
+      byEmote.set(r.emote_id, list);
+    }
+    return [...byEmote].map(([id, reports]) => {
+      const e = this.emote(id)!;
+      return { ...e, channelName: this.channel(e.channel)?.name ?? "?", reports };
+    }).sort((a, b) => b.reports.length - a.reports.length);
+  }
+
+  resolveEmoteReports(emoteId: number, by: string, at: number): number {
+    return this.#run("UPDATE bustin_emote_reports SET resolved_at = ?, resolved_by = ? WHERE emote_id = ? AND resolved_at IS NULL", at, by, emoteId).changes;
   }
 
   // ---- names, from the casino's players ----

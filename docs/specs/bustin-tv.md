@@ -133,7 +133,8 @@ casino's events. It can be read in the Control Panel's Logs page, `/data/logs/po
 - **Chat:** `chat.message` (message id, channel, user, text), `chat.delete`, `chat.timeout`
   (duration), `chat.ban`, `chat.unban`, `chat.slow`, `chat.subonly`, `chat.mod.add`,
   `chat.mod.remove`, `chat.rejected` (reason: `rate`, `slow`, `subonly`, `timeout`, `banned`, `length`).
-- **Emotes:** `emote.upload`, `emote.delete` (by streamer or admin), `emote.report`.
+- **Emotes:** `emote.upload` (with its SHA-256), `emote.delete` (by streamer or admin), `emote.report`,
+  `emote.report.dismiss`.
 - **Follows:** `follow`, `unfollow`.
 - **Chat log storage:** every chat message is kept in `bustin_chat` for **180 days**, deleted ones
   included. Admins can search a channel's chat log by date and user in the Control Panel; streamers
@@ -184,7 +185,7 @@ Tests: books balance, limit across both, season end ends subs, refusals logged.
 SSE per channel, send, rate, slow, sub-only, timeouts, bans, mods, delete, emotes in messages,
 splat and sub and live events on the same stream, 180-day prune. Tests.
 
-### [ ] 7. Emotes: upload, serve, report
+### [x] 7. Emotes: upload, serve, report
 PNG/GIF header check, size and dimension limits, files in `/data/bustin/emotes/`, served at
 `/bustin/emote/<id>` with a long cache. Routes accept a larger body only for uploads. Tests.
 
