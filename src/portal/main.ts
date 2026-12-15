@@ -7,6 +7,7 @@ import { createLog } from "../core/log.ts";
 import { Store } from "../core/store.ts";
 import { Casino } from "../casino/casino.ts";
 import { CasinoStore } from "../casino/store.ts";
+import { BlackjackGame } from "../casino/blackjack-game.ts";
 import { MinesGame } from "../casino/mines-game.ts";
 import { securityFromEnv } from "../web/security.ts";
 import { Discord } from "./discord.ts";
@@ -81,6 +82,9 @@ setInterval(() => {
 // Mines settles rounds left alone past the Control Panel's stale timeout.
 const mines = new MinesGame({ store: casinoStore, casino, log });
 mines.startSweeper();
+// Blackjack plays out rounds left alone past its stale timeout.
+const blackjack = new BlackjackGame({ store: casinoStore, casino, log });
+blackjack.startSweeper();
 const server = createPortalServer({
   store,
   discord,
@@ -95,6 +99,7 @@ const server = createPortalServer({
   logDir: c.logDir || undefined,
   casino,
   mines,
+  blackjack,
   // Read-only, and only listed: the Control Panel searches it to build playlists.
   library: existsSync(mediaDir()) ? new Library(mediaDir(), () => store.libraryRoots()) : undefined,
 });

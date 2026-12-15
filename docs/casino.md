@@ -21,6 +21,10 @@ name and picture. Screens: `docs/casino-screens/`. Design references: `docs/casi
 | `src/portal/mines-routes.ts` | `/api/casino/mines/*` for players, `/api/admin/casino/mines/*` for the Control Panel. |
 | `src/portal/public/mines.js`, `mines.css`, `admin-mines.js` | The Mines window, its check in the Provably Fair window, and the Control Panel's Mines section. |
 | `src/portal/public/keno.js`, `keno.css`, `keno-admin.js` | The Keno window, its look (both themes), and its Control Panel section. |
+| `src/casino/blackjack.ts` | Blackjack rules: cards from the seeds, dealing, actions, settling. Pure, so the verifier repeats it. |
+| `src/casino/blackjack-game.ts` | Blackjack rounds on the casino's books: start, actions, stale rounds, settings. See [Blackjack](#blackjack). |
+| `src/portal/blackjack-routes.ts` | `/api/casino/blackjack/*` for players, `/api/admin/casino/blackjack/*` for the Control Panel. |
+| `src/portal/public/blackjack.js`, `blackjack.css`, `admin-blackjack.js` | The Blackjack window (both themes), its check in the Provably Fair window, and the Control Panel's Blackjack section. |
 
 ## The daily punch card
 
@@ -309,3 +313,71 @@ Same table and log line as the rest (`component: "casino"`). Types: `mines.start
 `capped` and `durationMs`.
 
 Screens: `docs/casino-screens/mines-*.png`.
+
+## Blackjack
+
+The player against the dealer, with hit, stand, double, split and insurance. The player bets and
+presses **Deal**; the round then takes one click per action, like Mines.
+
+**Rules.** Blackjack (an ace and a ten-value card as the first two cards, not after a split) pays
+3:2: payout = bet + ⌊bet × 3 / 2⌋. A win pays 1:1 and a push returns the bet. The dealer stands on
+soft 17 and peeks: with an ace or ten-value up card it checks for blackjack before the player acts,
+and a dealer blackjack ends the round at once (the player loses only the first bet, or pushes with
+their own blackjack). **Double** on any two-card hand, also after a split: the hand's bet doubles and
+it gets exactly one card. **Split** two cards of the same rank (K+K, not K+Q), up to 4 hands; each new
+hand bets the same as the hand split. Split aces get one card each and can't be split again, and 21
+after a split pays 1:1. **Insurance** is offered when the dealer shows an ace: it costs ⌊bet / 2⌋ (not
+offered on a 1-chip bet) and pays 2:1 if the dealer has blackjack. A hand that reaches 21 stands by
+itself; if every hand busts, the dealer doesn't draw. No surrender and no auto-bet.
+
+**House edge: the owner's exception.** Blackjack doesn't use the casino-wide house edge. It pays the
+classic 3:2, 1:1 and 2:1, and its edge comes from the rules: about 0.5 % with perfect basic strategy
+(0.51 % for these rules on an infinite deck). Bets store `houseEdgeBp` 0. There is no Blackjack edge
+setting.
+
+**Provably fair.** An infinite deck: every card is drawn on its own from a full 52-card deck, card =
+⌊float × 52⌋ with the floats from the player's seeds and one nonce per round (rank = card mod 13,
+suit = ⌊card / 13⌋). Cards are used in the order they're dealt: player, dealer up card, player, dealer
+hole card, then each card when it's needed (hits, split hands' second cards, doubles, then the
+dealer's draws). The bet's `detail.cards` lists them in that order. Bet History's **Verify** opens the
+"Verify a Blackjack round" box, which redoes the cards in the browser and compares them.
+
+**Server authority.** The round lives in `blackjack_rounds` (casino migration 6) as JSON, hole card
+included, and the dealer's hole card never leaves the server while the round is open: not in the
+window, not in events. One open round per player (a unique index backs it up), and the player's seeds
+can't be changed during it. Reloading resumes it. Deals and actions are rate-limited per player.
+Every extra stake (double, split, insurance) is its own `bet` ledger line, checked against the
+balance. A finished round is **one** row in `bets` (game `blackjack`): amount = every chip staked,
+payout = everything paid back, detail = every hand's cards, bet and result.
+
+**Stale rounds and seasons.** A round with no clicks for the stale timeout (60 minutes by default),
+closed by an admin, or open when a season ends is **played out for the player**: an open insurance
+offer is declined, every unfinished hand stands, the dealer plays, and the round is paid as normal
+(`stale`, or `admin` for an admin close or a season end, with `reason: "season-end"`). The max payout
+is the lower of Blackjack's and the casino-wide one and is locked on the round when it starts. VIP and
+full-card bonuses are paid on a round's profit, as for Mines.
+
+### Blackjack settings (Control Panel, Casino tab, Blackjack)
+
+| Setting | Default | Notes |
+|---|---|---|
+| Game open | On | Off: no new rounds; open rounds can still be finished. |
+| Min bet / max bet | Off / off | 0 = off. Checks the opening bet only; doubles, splits and insurance may go past it. |
+| Max payout per round | Off | 0 = off. The casino-wide max payout per bet also applies; the lower wins. Locked at round start. |
+| Stale round timeout | 60 minutes | 0 = never. Max 7 days. |
+| Clicks per player per second | 8 | Deals and actions. |
+
+The section also shows Blackjack's takings, how rounds ended, and every open round (staked, hands,
+phase, when it would be played out) with a **Close** button. Every change is in the admin history
+and the event log.
+
+### Blackjack events
+
+Same table and log line as the rest (`component: "casino"`). Types: `blackjack.start` (`playerCards`,
+`dealerUp`), `blackjack.action` (one per hit / stand / double / split / insure / decline: `action`,
+`extra` chips staked, `hand`, `playerCards`), `blackjack.end` (`outcome` `done`, `stale` or `admin`;
+`hands`, `dealer`, `dealerTotal`, `insurance`, `insurancePayout`, `staked`, `multiplierBp`, `payout`,
+`bonus`, `net`, `capped`, `durationMs`, and `reason` for stale and admin closes), `bet.bonus`,
+`bet.rejected` (`game: "blackjack"`, `action`, `reason`), `bet.error`, and `settings.blackjack.<key>`
+(before and after). Round events carry `game`, `roundId`, `requestId`, `ip`, `amount`, `staked`,
+`balanceBefore`, `balanceAfter`, `seedId`, `serverHash`, `clientSeed`, `nonce` and `maxPayout`.

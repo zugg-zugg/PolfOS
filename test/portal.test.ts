@@ -12,6 +12,7 @@ import { loadSigningKey, relayToken } from "../src/core/jwt.ts";
 import { Store } from "../src/core/store.ts";
 import { Casino } from "../src/casino/casino.ts";
 import { CasinoStore } from "../src/casino/store.ts";
+import { BlackjackGame } from "../src/casino/blackjack-game.ts";
 import { MinesGame } from "../src/casino/mines-game.ts";
 import { Discord } from "../src/portal/discord.ts";
 import { createPortalServer, STREAM_TOKEN_TTL_S } from "../src/portal/server.ts";
@@ -141,6 +142,7 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[], wit
   if (casinoStore) cleanup.push(() => casinoStore.close());
   const casino = casinoStore && new Casino({ store: casinoStore, log, now: () => clock.now });
   const mines = casinoStore && casino && new MinesGame({ store: casinoStore, casino, log, now: () => clock.now });
+  const blackjack = casinoStore && casino && new BlackjackGame({ store: casinoStore, casino, log, now: () => clock.now });
   const server = createPortalServer({
     store,
     discord,
@@ -154,6 +156,7 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[], wit
     library: media && makeLibrary(dir, media),
     casino,
     mines,
+    blackjack,
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   cleanup.push(() => {
@@ -725,6 +728,66 @@ test("Mines on the portal: a round over HTTP, resume, admin-only settings and ta
   const types = events.map((e: any) => e.type);
   for (const type of ["mines.start", "mines.reveal", "settings.mines.enabled", "bet.rejected"]) assert.ok(types.includes(type), type);
   assert.ok(events.some((e: any) => e.type === "mines.start" && e.data.ip));
+});
+
+test("Blackjack on the portal: rounds over HTTP, the hole card stays hidden, admin-only settings", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, store, clock } = await start(t, ADMIN, undefined, true);
+  const player = await login(user("400000000000000004"));
+  const admin = await login(user("500000000000000005", [ROLE, ADMIN]));
+  await call("/api/casino/enter", { method: "POST", cookie: player });
+
+  const state = (await call("/api/casino/blackjack", { cookie: player })).json;
+  assert.equal(state.enabled, true);
+  assert.equal(state.round, null);
+  assert.equal((await call("/api/casino/blackjack/start", { method: "POST", cookie: player, body: { amount: 0 } })).status, 400);
+  assert.equal((await call("/api/casino/blackjack/act", { method: "POST", cookie: player, body: { action: "fold" } })).status, 400);
+  assert.equal((await call("/api/casino/blackjack/act", { method: "POST", cookie: player, body: { action: "hit" } })).status, 409);
+  // Play rounds (standing, declining insurance) until one stays open after the deal, then check the hole card is hidden.
+  let sawOpen = false;
+  for (let i = 0; i < 20; i++) {
+    clock.now += 300;
+    let r = (await call("/api/casino/blackjack/start", { method: "POST", cookie: player, body: { amount: 10 } })).json;
+    if (r.status === "open") {
+      sawOpen = true;
+      assert.equal(r.dealer.length, 1);
+      const resumed = (await call("/api/casino/blackjack", { cookie: player })).json;
+      assert.equal(resumed.round.id, r.id);
+      assert.equal(resumed.round.dealer.length, 1, "a reload doesn't show the hole card");
+      assert.equal((await call("/api/casino/blackjack/start", { method: "POST", cookie: player, body: { amount: 10 } })).status, 409);
+      assert.equal((await call("/api/casino/seeds/rotate", { method: "POST", cookie: player, body: {} })).status, 409);
+    }
+    while (r.status === "open") {
+      clock.now += 300;
+      const action = r.actions.includes("decline") ? "decline" : "stand";
+      r = (await call("/api/casino/blackjack/act", { method: "POST", cookie: player, body: { roundId: r.id, action } })).json;
+    }
+    assert.ok(r.result);
+    assert.ok(r.dealer.length >= 2, "the hole card shows once the round is over");
+    if (sawOpen) break;
+  }
+  assert.ok(sawOpen);
+  const bets = (await call("/api/casino/bets", { cookie: player })).json;
+  assert.equal(bets[0].game, "blackjack");
+
+  assert.equal((await call("/api/admin/casino/blackjack", { cookie: player })).status, 403);
+  assert.equal((await call("/api/admin/casino/blackjack/settings", { method: "POST", cookie: player, body: { enabled: 0 } })).status, 403);
+  assert.equal((await call("/api/admin/casino/blackjack/close", { method: "POST", cookie: player, body: { roundId: 1 } })).status, 403);
+  const saved = await call("/api/admin/casino/blackjack/settings", { method: "POST", cookie: admin, body: { enabled: 0, maxBet: 500 } });
+  assert.equal(saved.json.enabled, 0);
+  assert.equal(saved.json.maxBet, 500);
+  assert.equal((await call("/api/admin/casino/blackjack/settings", { method: "POST", cookie: admin, body: { nope: 1 } })).status, 400);
+  clock.now += 300;
+  assert.equal((await call("/api/casino/blackjack/start", { method: "POST", cookie: player, body: { amount: 10 } })).status, 403);
+  assert.deepEqual(store.adminLog(10).map((a) => a.action).sort(), ["blackjack setting", "blackjack setting"]);
+  const panel = (await call("/api/admin/casino/blackjack", { cookie: admin })).json;
+  assert.ok(panel.takings.all.bets >= 1);
+  assert.deepEqual(panel.open, []);
+  const events = (await call("/api/admin/casino/events?after=0", { cookie: admin })).json;
+  const types = events.map((e: any) => e.type);
+  for (const type of ["blackjack.start", "blackjack.end", "settings.blackjack.enabled", "bet.rejected"]) assert.ok(types.includes(type), type);
+  // While a round was open, no event carried the hole card: every blackjack.start shows only the up card.
+  assert.ok(events.filter((e: any) => e.type === "blackjack.start").every((e: any) => e.data.dealer === undefined && typeof e.data.dealerUp === "number"));
 });
 
 test("Keno on the portal: bets settle on the server, and its settings are admin-only and audited", async (t) => {

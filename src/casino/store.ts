@@ -144,6 +144,28 @@ ALTER TABLE mines_rounds ADD COLUMN max_multiplier INTEGER;
 ALTER TABLE mines_rounds ADD COLUMN max_payout INTEGER;
 ALTER TABLE seasons ADD COLUMN winners TEXT;
 `,
+  // 6: Blackjack rounds. The table (cards, hole card included) never leaves the server until the round ends.
+  `
+CREATE TABLE blackjack_rounds (
+  id INTEGER PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  seed_id INTEGER NOT NULL REFERENCES seeds (id),
+  nonce INTEGER NOT NULL,
+  max_payout INTEGER NOT NULL,
+  state TEXT NOT NULL,
+  staked INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  request_id TEXT,
+  ip TEXT,
+  bet_id INTEGER REFERENCES bets (id),
+  started_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  ended_at INTEGER
+);
+CREATE UNIQUE INDEX blackjack_open_round ON blackjack_rounds (user_id) WHERE status = 'open';
+CREATE INDEX blackjack_rounds_status ON blackjack_rounds (status, updated_at);
+`,
 ];
 
 export interface Player {

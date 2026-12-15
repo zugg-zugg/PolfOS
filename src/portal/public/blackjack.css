@@ -1,0 +1,56 @@
+/* Blackjack, in the casino's UI kit (casino.css holds the tokens). The cards are our own, drawn in CSS. */
+.pc.blackjack { display: flex; flex-direction: column; background: var(--beige); }
+.pc .bj-felt { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 300px; padding: 10px;
+  background: radial-gradient(ellipse at 50% 40%, var(--felt-light), var(--felt) 75%); }
+
+/* The dealer's row, the rules printed on the felt, and the player's hands. */
+.pc .bj-dealer, .pc .bj-hands { display: flex; justify-content: center; align-items: flex-start; gap: 6px; min-height: 74px; }
+.pc .bj-hands { gap: 14px; flex-wrap: wrap; }
+.pc .bj-total { color: #fff; font: bold 13px Tahoma; text-shadow: 1px 1px #000; text-align: center; }
+.pc .bj-rules { color: var(--gold); font: bold 11px Verdana; letter-spacing: 2px; text-align: center; padding: 3px 10px;
+  border-top: 1px solid var(--gold); border-bottom: 1px solid var(--gold); }
+
+/* A card: the rank in the corner, the suit large in the middle. */
+.pc .bj-card { position: relative; flex: none; width: 52px; height: 74px; border-radius: 5px; border: 1px solid #999; background: #fff;
+  box-shadow: 1px 2px 3px #0007; font: bold 18px Georgia, serif; color: #000; display: flex; flex-direction: column; }
+.pc .bj-card .bj-rank { padding: 2px 0 0 4px; line-height: 1; }
+.pc .bj-card .bj-suit { flex: 1; display: grid; place-items: center; font-size: 26px; line-height: 1; }
+.pc .bj-card.red { color: #c00; }
+.pc .bj-card.back { border: 3px solid #fff; outline: 1px solid #999;
+  background: repeating-linear-gradient(45deg, #0054e3 0 5px, #5aa8ff 5px 10px), #0054e3; }
+.pc .bj-card.back::after { content: ""; position: absolute; inset: 0;
+  background: repeating-linear-gradient(-45deg, transparent 0 5px, #0054e366 5px 10px); }
+.pc .bj-card.deal { animation: pc-bjdeal .3s ease-out; }
+@keyframes pc-bjdeal { from { transform: translateY(-30px) rotate(-8deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pc .bj-card.deal { animation: none; } }
+
+/* A hand: its cards overlapping, its total and bet, and how it ended. */
+.pc .bj-hand { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px; border: 2px dashed transparent; border-radius: 8px; }
+.pc .bj-hand.active { border-color: var(--gold); box-shadow: 0 0 8px var(--gold); }
+.pc .bj-hand .bj-cards { display: flex; }
+.pc .bj-hand .bj-cards .bj-card + .bj-card { margin-left: -26px; }
+.pc .bj-hand .bj-sum { color: #fff; font: bold 12px Tahoma; text-shadow: 1px 1px #000; }
+.pc .bj-badge { font: bold 11px Verdana; padding: 1px 6px; border-radius: 3px; }
+.pc .bj-badge.blackjack { background: var(--gold); color: #3a2600; }
+.pc .bj-badge.win { background: #2e9e3e; color: #fff; }
+.pc .bj-badge.push { background: #888; color: #fff; }
+.pc .bj-badge.lose, .pc .bj-badge.bust { background: var(--red); color: #fff; }
+
+/* The insurance offer: a yellow note with its two buttons. */
+.pc .bj-ins { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; padding: 6px; background: #ffffe1; border: 1px solid #000; }
+.pc .bj-ins[hidden] { display: none; }
+
+/* Phones: the window scrolls, and the cards get smaller. */
+@media (max-width: 760px) {
+  .pc.blackjack { height: auto; min-height: 100%; }
+  .pc.blackjack .bj-felt { flex: none; min-height: 0; }
+  .pc .bj-card { width: 40px; height: 58px; font-size: 15px; }
+  .pc .bj-card .bj-suit { font-size: 20px; }
+  .pc .bj-hand .bj-cards .bj-card + .bj-card { margin-left: -20px; }
+  .pc .bj-dealer, .pc .bj-hands { min-height: 58px; }
+}
+
+/* Christmas: a red and green rail around the rules, and red and white card backs. */
+body[data-casino-theme="christmas"] .pc .bj-rules { border-top: 2px solid #d11; border-bottom: 2px solid #0f7a32; }
+body[data-casino-theme="christmas"] .pc .bj-card.back { background: repeating-linear-gradient(45deg, #b3001b 0 5px, #fff 5px 10px), #b3001b; }
+body[data-casino-theme="christmas"] .pc .bj-card.back::after { background: repeating-linear-gradient(-45deg, transparent 0 5px, #b3001b55 5px 10px); }

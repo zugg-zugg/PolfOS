@@ -15,6 +15,7 @@ import { createAdmin } from "./admin.js";
 import { createCasinoLobby, createFairness, createHistory, createPlinkko, startSeasonNotices } from "./casino.js";
 import { createMines } from "./mines.js";
 import { createKeno } from "./keno.js";
+import { createBlackjack } from "./blackjack.js";
 import { Snow } from "./snow.js";
 import * as sound from "./sounds.js";
 import { createTv } from "./tv.js";
@@ -292,6 +293,14 @@ const APPS = {
     size: [800, 700],
     pad: false,
     create: () => createKeno({ os, onSignedOut: () => signedOut() }),
+  },
+  blackjack: {
+    title: "Blackjack — Polfwack Casino",
+    icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    casino: true,
+    size: [760, 660],
+    pad: false,
+    create: () => createBlackjack({ os, onSignedOut: () => signedOut() }),
   },
   "casino-fair": {
     title: "Provably Fair — Polfwack Casino",
