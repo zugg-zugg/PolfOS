@@ -1,0 +1,66 @@
+/* Polfwack Casino: Dice. Uses the UI kit in casino.css (.pc, .board, .below, .status); this file adds the roll track, the readout and the three fields. */
+
+.pc.dice .dc-board { display: flex; flex-direction: column; justify-content: center; gap: 18px; padding: 40px 28px 16px; }
+/* The big LED readout of the roll. */
+.pc.dice .dc-roll { align-self: center; min-width: 150px; text-align: center; background: #000; color: var(--led); text-shadow: 0 0 8px #f00;
+  font: bold 40px "Courier New", monospace; padding: 2px 12px; border: 2px solid; border-color: #404040 #ccc #ccc #404040; }
+.pc.dice .dc-roll.win { color: #3f3; text-shadow: 0 0 8px #0f0; }
+/* The track: green where you win, red where you lose. --t is the target, as a percentage. */
+.pc.dice .dc-rail { position: relative; padding-top: 34px; }
+.pc.dice .dc-track { position: relative; height: 14px; border-radius: 7px; border: 2px solid #0b0b3a; box-shadow: inset 0 2px 3px #0006; }
+.pc.dice .dc-track.under { background: linear-gradient(90deg, #2f962f 0 var(--t), #c0281f var(--t) 100%); }
+.pc.dice .dc-track.over { background: linear-gradient(90deg, #c0281f 0 var(--t), #2f962f var(--t) 100%); }
+/* The slider sits on the track; only its handle shows: a bevelled grey button. */
+.pc.dice .dc-slider { position: absolute; inset: -6px 0; width: 100%; margin: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.pc.dice .dc-slider::-webkit-slider-runnable-track { background: transparent; }
+.pc.dice .dc-slider::-moz-range-track { background: transparent; }
+.pc.dice .dc-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 26px; border: 2px solid; border-color: #fff #404040 #404040 #fff; background: #ece9d8; }
+.pc.dice .dc-slider::-moz-range-thumb { width: 14px; height: 22px; border: 2px solid; border-color: #fff #404040 #404040 #fff; border-radius: 0; background: #ece9d8; }
+.pc.dice .dc-slider:disabled { cursor: default; }
+.pc.dice .dc-slider:focus-visible { outline: 2px dotted #fff; outline-offset: 4px; }
+/* The result: a die-like tile above the track, pointing at the roll. */
+.pc.dice .dc-marker { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); padding: 3px 6px; border-radius: 5px;
+  background: #fff; color: #1a1a5e; font: bold 14px Tahoma; border: 2px solid #7f9db9; box-shadow: 0 2px 0 #0b0b3a; white-space: nowrap; pointer-events: none; }
+.pc.dice .dc-marker.win { background: linear-gradient(#4cb83a, #1f9a45 50%, #0b6623); color: #fff; border-color: var(--gold); box-shadow: 0 0 10px #ffd700; }
+.pc.dice .dc-marker.lose { background: #c0281f; color: #fff; border-color: #6d0f0c; }
+.pc.dice .dc-scale { display: flex; justify-content: space-between; margin-top: 6px; color: #dfe4ff; font: 11px Tahoma; }
+/* Multiplier, target and win chance, side by side. */
+.pc.dice .dc-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.pc.dice .dc-fields > * { display: flex; flex-direction: column; gap: 2px; }
+.pc.dice .dc-fields small { color: #dfe4ff; font: 11px Tahoma; }
+.pc.dice .dc-fields input { width: 100%; box-sizing: border-box; font: bold 13px Tahoma; }
+.pc.dice .dc-dir { width: 100%; font-weight: bold; }
+@media (prefers-reduced-motion: reduce) { .pc.dice .dc-marker { transition: none !important; } }
+
+/* Controls. */
+.pc.dice .dc-flex { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.pc.dice .dc-flex input { flex: 1 1 80px; width: auto; min-width: 0; }
+.pc.dice .go { width: 100%; height: 48px; font-size: 20px; }
+.pc.dice .dc-tabs { display: flex; margin-bottom: 6px; border: 1px solid var(--field); border-radius: 3px; overflow: hidden; }
+.pc.dice .dc-tabs button { flex: 1; height: 22px; border: 0; background: linear-gradient(#fff, #ece9d8); font: 11px Tahoma; cursor: pointer; }
+.pc.dice .dc-tabs button + button { border-left: 1px solid var(--field); }
+.pc.dice .dc-tabs button.on { background: #316ac5; color: #fff; font-weight: bold; }
+.pc.dice .dc-tabs button:disabled { color: #aca899; cursor: default; }
+.pc.dice .dc-instant { display: block; margin: 5px 0 2px; }
+.pc.dice .dc-auto { margin-top: 4px; padding: 6px 8px; border: 1px solid #d0d0bf; border-radius: 4px; }
+.pc.dice .dc-auto > * { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin: 3px 0; }
+.pc.dice .dc-auto input[type="number"] { width: 56px; }
+.pc.dice .dc-auto small { color: #666; }
+.pc.dice .recent span[data-c="win"] { background: #2f962f; color: #fff; }
+.pc.dice .recent span[data-c="lose"] { background: #c8c8c8; }
+.pc.dice .below { grid-template-columns: minmax(0, 1fr) 250px; }
+
+/* Phones: the board takes the full width, the controls go underneath. */
+@media (max-width: 760px) {
+  .pc.dice { overflow-y: auto; }
+  .pc.dice .dc-board { flex: none; min-height: 0; padding: 36px 12px 10px; }
+  .pc.dice .dc-roll { font-size: 30px; }
+  .pc.dice .dc-fields { grid-template-columns: 1fr; }
+  .pc.dice .below { grid-template-columns: 1fr; }
+}
+
+/* Christmas: holly-green wins, candy-cane losses. */
+body[data-casino-theme="christmas"] .pc.dice .dc-track.under { background: linear-gradient(90deg, #0f7a32 0 var(--t), #d11 var(--t) 100%); }
+body[data-casino-theme="christmas"] .pc.dice .dc-track.over { background: linear-gradient(90deg, #d11 0 var(--t), #0f7a32 var(--t) 100%); }
+body[data-casino-theme="christmas"] .pc.dice .dc-marker.lose { background: repeating-linear-gradient(135deg, #d11 0 6px, #e0453f 6px 12px); }
+body[data-casino-theme="christmas"] .pc.dice .dc-tabs button.on { background: #b3201b; }

@@ -14,6 +14,7 @@ import { startMessenger } from "./messenger.js";
 import { createAdmin } from "./admin.js";
 import { createCasinoLobby, createFairness, createHistory, createPlinkko, startSeasonNotices } from "./casino.js";
 import { createMines } from "./mines.js";
+import { createDice } from "./dice.js";
 import { createKeno } from "./keno.js";
 import { createBayou, createFreeSpinAd } from "./bayou.js";
 import { createBlackjack } from "./blackjack.js";
@@ -318,6 +319,14 @@ const APPS = {
     size: [440, 500],
     pad: false,
     create: () => createFreeSpinAd({ os }),
+  },
+  dice: {
+    title: "Dice — Polfwack Casino",
+    icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    casino: true,
+    size: [760, 640],
+    pad: false,
+    create: () => createDice({ os, onSignedOut: () => signedOut() }),
   },
   "casino-fair": {
     title: "Provably Fair — Polfwack Casino",

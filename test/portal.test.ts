@@ -898,3 +898,49 @@ test("Bayou Big Wheel on the portal: bets and the daily free spin settle on the 
   assert.ok(events.some((e: any) => e.type === "freespin.settled" && e.data.game === "bayou-free"));
   assert.ok(events.some((e: any) => e.type === "freespin.rejected" && e.data.reason === "notReady"));
 });
+
+test("Dice on the portal: bets settle on the server, and its settings are admin-only and audited", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, store } = await start(t, ADMIN, undefined, true);
+  const player = await login(user("400000000000000004"));
+  const admin = await login(user("500000000000000005", [ROLE, ADMIN]));
+  await call("/api/casino/enter", { method: "POST", cookie: player });
+
+  const info = (await call("/api/casino/dice", { cookie: player })).json;
+  assert.deepEqual([info.enabled, info.minChance, info.maxChance, info.rollMs, info.outcomes], [true, 1, 9800, 500, 10_000]);
+  const bet = await call("/api/casino/dice/bet", { method: "POST", cookie: player, body: { amount: 100, target: 5000, direction: "under", requestId: "r-1" } });
+  assert.equal(bet.status, 200);
+  assert.ok(Number.isInteger(bet.json.roll) && bet.json.roll >= 0 && bet.json.roll <= 9999);
+  assert.equal(bet.json.won, bet.json.roll < 5000);
+  assert.equal(bet.json.winMultiplierBp, 19_800);
+  assert.equal(bet.json.balance, 20_000 - 100 + bet.json.payout);
+  const bad = (body: Record<string, unknown>) => call("/api/casino/dice/bet", { method: "POST", cookie: player, body: { amount: 1, target: 5000, direction: "under", ...body } });
+  assert.equal((await bad({ direction: "sideways" })).status, 400);
+  assert.equal((await bad({ target: 10_000 })).status, 400);
+  assert.equal((await bad({ target: 9999 })).status, 400);
+  assert.equal((await bad({ amount: 10 ** 9 })).status, 409);
+  const history = (await call("/api/casino/bets", { cookie: player })).json;
+  assert.equal(history[0].game, "dice");
+  assert.equal(history[0].detail.roll, bet.json.roll);
+
+  assert.equal((await call("/api/admin/casino/dice", { cookie: player })).status, 403);
+  assert.equal((await call("/api/admin/casino/dice/settings", { method: "POST", cookie: player, body: { diceEnabled: 0 } })).status, 403);
+  assert.equal((await call("/api/admin/casino/dice/settings", { method: "POST", cookie: admin, body: { nope: 1 } })).status, 400);
+  assert.equal((await call("/api/admin/casino/dice/settings", { method: "POST", cookie: admin, body: { diceMinChance: 9000, diceMaxChance: 100 } })).status, 400);
+  const saved = await call("/api/admin/casino/dice/settings", { method: "POST", cookie: admin, body: { diceEnabled: 0, diceMaxBet: 500 } });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.json.diceMaxBet, 500);
+  assert.deepEqual(store.adminLog(10).map((a) => a.action), ["dice setting", "dice setting"]);
+  assert.equal((await bad({})).status, 403);
+
+  const panel = (await call("/api/admin/casino/dice", { cookie: admin })).json;
+  assert.equal(panel.settings.diceEnabled, 0);
+  assert.equal(panel.defaults.diceEnabled, 1);
+  assert.deepEqual([panel.takings.all.bets, panel.takings.all.wagered], [1, 100]);
+  assert.equal(panel.maxChance, 9800);
+  assert.equal(panel.topMultiplierBp, 99_000_000);
+  const events = (await call("/api/admin/casino/events?after=0", { cookie: admin })).json;
+  assert.ok(events.some((e: any) => e.type === "bet.settled" && e.data.game === "dice" && e.data.requestId === "r-1" && e.data.ip));
+  assert.ok(events.some((e: any) => e.type === "bet.rejected" && e.data.reason === "disabled"));
+  assert.ok(events.some((e: any) => e.type === "settings.diceMaxBet" && e.userId === "500000000000000005"));
+});

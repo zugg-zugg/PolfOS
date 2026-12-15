@@ -3,6 +3,7 @@ import { Casino, CASINO_SETTINGS, type CasinoSetting, CasinoError, THEMES } from
 import { RISKS } from "../casino/plinkko.ts";
 import type { Store } from "../core/store.ts";
 import { bayouRoutes } from "./bayou-routes.ts";
+import { diceRoutes } from "./dice-routes.ts";
 import { kenoRoutes } from "./keno-routes.ts";
 import { HttpError, type PortalHandler, parse, readJson } from "./server.ts";
 
@@ -178,6 +179,7 @@ export function casinoRoutes(o: { casino: Casino; store: Store; now: () => numbe
 
     ...kenoRoutes(o),
     ...bayouRoutes(o),
+    ...diceRoutes(o),
   };
   return Object.fromEntries(Object.entries(routes).map(([k, fn]) => [k, wrap(fn)]));
 }

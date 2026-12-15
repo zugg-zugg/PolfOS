@@ -17,6 +17,8 @@ const KENO_RISKS = [["classic", "Classic"], ["low", "Low"], ["medium", "Medium"]
  * the Featured Game spotlight, which rotates through the playable games.
  */
 const GAMES = [
+  { id: "dice", added: "2026-12-15", name: "Dice", text: "Roll under or over your number. Up to 9,900×!", art: diceArt, bg: "var(--felt)",
+    hook: "UP TO 9,900×", pitch: "Pick your own odds, from 0.01 % to 98 %, then roll under or over the line. Long shots pay up to 9,900× your bet. Auto mode bets for you." },
   { id: "bayou", added: "2026-12-15", name: "Bayou Big Wheel", text: "Spin the riverboat wheel. A free spin every day!", art: bayouArt, bg: "url(/img/bayou/deck-1.png) center/cover",
     hook: "FREE SPIN DAILY", pitch: "Climb aboard the Polfwack Belle and put your chips on the big wheel. Land the Belle to spin the bonus wheel for up to 200×, and come back every day for a free spin on the house!" },
   { id: "plinkko", added: "2026-12-11", name: "Plinkko", text: "Drop the chip, watch it bounce. Up to 310×!", art: plinkkoArt, bg: "var(--navy)",
@@ -59,7 +61,7 @@ function slotColour(index, count) {
 const multColour = (bp) => (bp >= 10 * BP ? "#ff2a2a" : bp >= 2 * BP ? "#ff7a00" : bp >= BP ? "#ffd700" : "#fff27a");
 
 /** Shared between the casino's windows. */
-export const shared = { lobby: null, plinkko: null, keno: null, bayou: null, verify: null };
+export const shared = { lobby: null, plinkko: null, keno: null, bayou: null, dice: null, verify: null };
 export const refreshLobby = () => shared.lobby?.refresh();
 
 // ---- the casino theme, picked by admins for everyone ----
@@ -183,6 +185,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
     shared.plinkko?.refresh();
     shared.keno?.refresh();
     shared.bayou?.refresh();
+    shared.dice?.refresh();
   }
 
   /** Server time minus ours, so countdowns match the server. */
@@ -502,6 +505,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
         h("h3", {}, "Keno"), "Pick 1 to 10 numbers from 1 to 40 (or press Auto Pick), choose a risk level, and bet. The casino draws 10 numbers; the more of yours it draws, the more you win. The table under the board shows what each number of hits pays for your picks and risk. Low risk pays small amounts often; High pays nothing for most hit counts but a lot for the rare big ones. Every risk level returns the same over many bets: about 99 %. Auto mode places bets for you, with on-win and on-loss bet changes and stop-on-profit and loss limits.",
         h("h3", {}, "Blackjack"), "Bet and press Deal. Get closer to 21 than the dealer without going over. Picture cards count 10 and aces 1 or 11. Hit takes a card, Stand keeps your hand, Double doubles your bet for exactly one more card, and Split turns a pair into two hands (up to 4; split aces get one card each). Blackjack pays 3 to 2, other wins 1 to 1, and a tie gets your bet back. The dealer stands on soft 17 and checks for blackjack first. When the dealer shows an ace you can buy insurance for half your bet; it pays 2 to 1 if the dealer has blackjack. Cards come from an endless deck, so counting cards doesn't help. Blackjack's house edge comes from its rules: about 0.5 % with perfect play. Leave a round too long and your hands stand for you.",
         h("h3", {}, "Bayou Big Wheel"), "Pick a chip value and click the symbols to put chips on them, then spin. The wheel has 54 segments: the fewer a symbol has, the more it pays (the multiplier on each plaque includes your chip). Land the Polfwack Belle and the bonus wheel spins: chips on the Belle pay whatever it lands on, up to 200×. Land Free Spin and your same bet spins 3 more times for free. Every symbol returns about 99 % over many spins. Once every 24 hours you get a free spin on the house: each symbol pays a fixed prize, and the Belle's is multiplied by the bonus wheel. A new season gives everyone their free spin back.",
+        h("h3", {}, "Dice"), "Pick a win chance (or drag the slider, or type a multiplier) and choose Roll Under or Roll Over. The casino rolls a number from 0.00 to 99.99. Land on the winning side of your target and you win your bet times the multiplier. The lower the chance, the bigger the win, and every chance returns about 99 % over many bets. A win always pays at least 1.01×. Auto mode places bets for you, with on-win and on-loss bet changes and stop-on-profit and loss limits.",
         h("h3", {}, "Provably fair"), "Before you play you see a fingerprint (hash) of the casino's secret seed. You can set your own seed too. When you change seeds the old secret is revealed, and anyone can recompute every drop made with it in the Provably Fair window."));
     }
     return [seasonClock(), spotlight(), punchCard(), feature(), room()];
@@ -848,6 +852,12 @@ export async function verifyKenoDraw(serverSeed, clientSeed, nonce) {
   return pool.slice(0, 10);
 }
 
+/** A Dice roll, as src/casino/dice.ts makes it: the first float times 10,000, rounded down (0.00-99.99). */
+export async function verifyDiceRoll(serverSeed, clientSeed, nonce) {
+  const [f] = await fairFloats(serverSeed, clientSeed, nonce, 1);
+  return Math.floor(f * 10_000);
+}
+
 async function sha256Hex(text) {
   const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
   return [...d].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -871,9 +881,11 @@ export function createFairness({ os, onSignedOut }) {
     nonce: h("input", { type: "number", min: 0, value: 0, "aria-label": "Nonce" }),
     rows: h("select", { "aria-label": "Rows" }, Array.from({ length: 9 }, (_, i) => h("option", { value: 8 + i }, String(8 + i)))),
     risk: h("select", { "aria-label": "Risk" }, RISKS.map(([val, l]) => h("option", { value: val }, l))),
-    game: h("select", { "aria-label": "Game" }, [["plinkko", "Plinkko"], ["keno", "Keno"]].map(([val, l]) => h("option", { value: val }, l))),
+    game: h("select", { "aria-label": "Game" }, [["plinkko", "Plinkko"], ["keno", "Keno"], ["dice", "Dice"]].map(([val, l]) => h("option", { value: val }, l))),
     picks: h("input", { type: "text", "aria-label": "Your numbers", placeholder: "e.g. 3, 9, 14, 22", style: "width:100%" }),
     kenoRisk: h("select", { "aria-label": "Keno risk" }, KENO_RISKS.map(([val, l]) => h("option", { value: val }, l))),
+    diceTarget: h("input", { type: "text", "aria-label": "Dice target", placeholder: "e.g. 50.00" }),
+    diceDir: h("select", { "aria-label": "Roll under or over" }, [["under", "Roll Under"], ["over", "Roll Over"]].map(([val, l]) => h("option", { value: val }, l))),
   };
   const out = h("div", { class: "out" }, "Fill in a revealed server seed and press Verify.");
   const minesBox = createMinesVerifier();
@@ -881,11 +893,14 @@ export function createFairness({ os, onSignedOut }) {
   const bayouBox = createBayouVerifier();
   let tables = null;
   let keno = null;
+  let dice = null;
   const rowsRow = h("div", { class: "row" }, "Rows / risk:", h("div", { style: "display:flex;gap:4px" }, v.rows, v.risk));
   const kenoRow = h("div", {}, h("div", { class: "row" }, "Your numbers:", v.picks), h("div", { class: "row" }, "Risk:", v.kenoRisk));
+  const diceRow = h("div", { class: "row" }, "Target:", h("div", { style: "display:flex;gap:4px" }, v.diceDir, v.diceTarget));
   const showGame = () => {
     rowsRow.hidden = v.game.value !== "plinkko";
     kenoRow.hidden = v.game.value !== "keno";
+    diceRow.hidden = v.game.value !== "dice";
   };
   v.game.addEventListener("change", showGame);
   showGame();
@@ -898,13 +913,14 @@ export function createFairness({ os, onSignedOut }) {
     h("div", { style: "display:flex;gap:6px;justify-content:flex-end;margin-top:6px" },
       h("button", { class: "btn23", type: "button", onclick: rotate }, "Change Seeds")),
     revealed,
-    h("fieldset", { class: "kit" }, h("legend", {}, "Verify a Plinkko drop or Keno draw"),
+    h("fieldset", { class: "kit" }, h("legend", {}, "Verify a Plinkko drop, Keno draw or Dice roll"),
       h("div", { class: "row" }, "Game:", v.game),
       h("div", { class: "row" }, "Server seed:", v.server),
       h("div", { class: "row" }, "Client seed:", v.client),
       h("div", { class: "row" }, "Nonce:", v.nonce),
       rowsRow,
       kenoRow,
+      diceRow,
       h("div", { style: "display:flex;justify-content:flex-end" }, h("button", { class: "btn23", type: "button", onclick: verify }, "Verify")),
       out),
     minesBox.el,
@@ -913,8 +929,9 @@ export function createFairness({ os, onSignedOut }) {
 
   async function load() {
     try {
-      const [s, p, k] = await Promise.all([api("/api/casino/seeds"), api("/api/casino/plinkko"), api("/api/casino/keno").catch(() => null)]);
+      const [s, p, k, d] = await Promise.all([api("/api/casino/seeds"), api("/api/casino/plinkko"), api("/api/casino/keno").catch(() => null), api("/api/casino/dice").catch(() => null)]);
       keno = k;
+      dice = d;
       hash.textContent = s.serverHash;
       client.value = s.clientSeed;
       nonceEl.textContent = String(s.nonce);
@@ -946,6 +963,7 @@ export function createFairness({ os, onSignedOut }) {
       window.dispatchEvent(new CustomEvent("pc:seeds"));
       shared.keno?.refresh();
       shared.bayou?.refresh();
+      shared.dice?.refresh();
     } catch (error) {
       if (error.status === 401) return onSignedOut();
       os.balloon("Provably Fair", error.message);
@@ -957,6 +975,7 @@ export function createFairness({ os, onSignedOut }) {
     const serverSeed = v.server.value.trim();
     if (!serverSeed) return void (out.textContent = "The server seed is shown here only after you change seeds.");
     if (v.game.value === "keno") return verifyKeno(serverSeed);
+    if (v.game.value === "dice") return verifyDice(serverSeed);
     const rows = Number(v.rows.value);
     const path = await verifyPath(serverSeed, v.client.value.trim(), Number(v.nonce.value), rows);
     const slot = path.reduce((a, b) => a + b, 0);
@@ -996,6 +1015,30 @@ export function createFairness({ os, onSignedOut }) {
         : "✖ Different draw from the casino's result!") : null);
   }
 
+  /** Repeats a Dice roll from the seeds, decides the bet, and compares it with the casino's result. */
+  async function verifyDice(serverSeed) {
+    const clientSeed = v.client.value.trim();
+    const nonce = Number(v.nonce.value);
+    const roll = await verifyDiceRoll(serverSeed, clientSeed, nonce);
+    const target = Math.round(Number(v.diceTarget.value) * 100);
+    const dir = v.diceDir.value;
+    const chance = dir === "under" ? target : 9999 - target;
+    const won = dir === "under" ? roll < target : roll > target;
+    const b = shared.verify;
+    const same = b && b.game === "dice" && clientSeed === b.clientSeed && nonce === b.nonce;
+    const hashOk = same && (await sha256Hex(serverSeed)) === b.serverHash;
+    fill(out,
+      h("div", {}, "Roll: ", h("span", { class: "mono" }, (roll / 100).toFixed(2))),
+      Number.isInteger(target) && chance >= 1 && chance <= 9999
+        ? h("div", {}, `Roll ${dir === "under" ? "Under" : "Over"} ${(target / 100).toFixed(2)} (${(chance / 100).toFixed(2)} % chance): ${won ? "a win" : "a loss"}`,
+          won && dice ? `, which pays ${exact(Math.floor(((BP - dice.houseEdgeBp) * 10_000) / chance))} at today's house edge.` : ".")
+        : h("div", {}, "Fill in a target from 0.00 to 99.99."),
+      same ? h("div", {}, hashOk ? "✔ Server seed matches the hash shown when you played." : "✖ Server seed doesn't match that bet's hash.") : null,
+      same ? h("div", {}, roll === b.detail.roll
+        ? `✔ Same roll as the casino's result: ${b.detail.won ? `a win paying ${exact(b.detail.winMultiplierBp)}` : "a loss"} at that bet's ${pctBp(b.houseEdgeBp)} house edge.`
+        : "✖ Different roll from the casino's result!") : null);
+  }
+
   const prefill = () => {
     const b = shared.verify;
     if (!b) return;
@@ -1005,9 +1048,12 @@ export function createFairness({ os, onSignedOut }) {
     v.server.value = b.serverSeed ?? "";
     v.client.value = b.clientSeed;
     v.nonce.value = String(b.nonce);
-    v.game.value = b.game === "keno" ? "keno" : "plinkko";
+    v.game.value = b.game === "keno" || b.game === "dice" ? b.game : "plinkko";
     showGame();
-    if (b.game === "keno") {
+    if (b.game === "dice") {
+      v.diceTarget.value = (b.detail.target / 100).toFixed(2);
+      v.diceDir.value = b.detail.direction;
+    } else if (b.game === "keno") {
       v.picks.value = b.detail.picks.join(", ");
       v.kenoRisk.value = b.detail.risk;
     } else {
@@ -1064,13 +1110,15 @@ export function createHistory({ os, onSignedOut }) {
             ? `Keno · ${b.detail.hits.length}/${b.detail.picks.length} hits · ${b.detail.risk}`
           : b.game === "bayou" || b.game === "bayou-free"
             ? bayouHistoryText(b)
-            : `Plinkko ${b.detail.rows} · ${b.detail.risk}`),
-        h("td", { title: exact(b.multiplierBp) }, b.game === "bayou-free" ? "FREE" : b.game === "mines" ? minesMult(b.multiplierBp) : shortMultiplier(b.multiplierBp)),
+            : b.game === "dice"
+              ? `Dice · rolled ${(b.detail.roll / 100).toFixed(2)} · ${b.detail.direction} ${(b.detail.target / 100).toFixed(2)}`
+              : `Plinkko ${b.detail.rows} · ${b.detail.risk}`),
+        h("td", { title: exact(b.multiplierBp) }, b.game === "bayou-free" ? "FREE" : b.game === "dice" ? `${Number((b.multiplierBp / BP).toFixed(2))}x` : b.game === "mines" ? minesMult(b.multiplierBp) : shortMultiplier(b.multiplierBp)),
         h("td", { class: "n won", title: bonus ? [bonus.vipBp ? `${bonus.vip} +${pctBp(bonus.vipBp)}` : "", bonus.fullCardBp ? `Full card +${pctBp(bonus.fullCardBp)}` : ""].filter(Boolean).join(", ") : "" }, b.bonus ? `+${num(b.bonus)}` : ""),
         h("td", { class: `n ${net >= 0 ? "won" : "lost"}` }, `${net >= 0 ? "+" : "−"}${num(Math.abs(net))}`),
         h("td", {}, h("button", { class: "link", type: "button", onclick: () => verifyBet(os, b) }, "Verify"))));
     }
-    if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 7 }, "No bets yet. Go play Plinkko, Mines, Keno, Blackjack or Bayou Big Wheel!")));
+    if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 7 }, "No bets yet. Go play Plinkko, Mines, Keno, Blackjack, Bayou Big Wheel or Dice!")));
   }
   const unwatch = watchTheme();
   void load(false);
@@ -1091,6 +1139,22 @@ function kenoArt() {
   }
   const t = svgEl("text", { x: 60, y: 68, "text-anchor": "middle", fill: "#ffd700", "font-size": 14, "font-weight": "bold", "font-family": "Arial Black, Tahoma" });
   t.textContent = "KENO";
+  s.append(t);
+  return s;
+}
+
+function diceArt() {
+  const s = svgEl("svg", { width: 120, height: 76 });
+  const die = (x, y, pips, turn) => {
+    const g = svgEl("g", { transform: `translate(${x} ${y}) rotate(${turn} 15 15)` });
+    g.append(svgEl("rect", { width: 30, height: 30, rx: 5, fill: "#ece9d8", stroke: "#7f9db9", "stroke-width": 2 }));
+    for (const [cx, cy] of pips) g.append(svgEl("circle", { cx, cy, r: 3, fill: "#b3201b" }));
+    s.append(g);
+  };
+  die(26, 8, [[8, 8], [15, 15], [22, 22]], -12);
+  die(62, 12, [[8, 8], [22, 8], [15, 15], [8, 22], [22, 22]], 10);
+  const t = svgEl("text", { x: 60, y: 68, "text-anchor": "middle", fill: "#ffd700", "font-size": 14, "font-weight": "bold", "font-family": "Arial Black, Tahoma" });
+  t.textContent = "DICE";
   s.append(t);
   return s;
 }
