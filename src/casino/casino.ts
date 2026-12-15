@@ -787,6 +787,92 @@ export class Casino {
     this.#event(`settings.${key}`, adminId, { key, before, after });
   }
 
+  /** The casino's clock (replaced in tests). */
+  now(): number {
+    return this.#now();
+  }
+
+  /** When a player last took their daily free spin (Bayou Big Wheel), or null. The season reset clears it. */
+  freeSpinAt(userId: string): number | null {
+    return this.#store.player(userId)?.freeSpinAt ?? null;
+  }
+
+  /**
+   * A daily free spin: no stake, so no bet line, no cap and no VIP bonus. It
+   * still uses the player's seeds and a nonce, so it verifies like a bet, and
+   * it's saved as a bet of 0 (its own game name, so the paid game's takings
+   * stay true). The prize is a `freespin` ledger line. `outcome` must be pure.
+   */
+  settleFreeSpin<R>(
+    userId: string,
+    spin: { game: string; gapMs: number; houseEdgeBp: number; fields: Record<string, unknown> },
+    outcome: (seeds: { serverSeed: string; clientSeed: string; nonce: number }) => {
+      payout: number;
+      result: R;
+      detail: Record<string, unknown>;
+      log: Record<string, unknown>;
+    },
+    context: { requestId?: string; ip?: string } = {},
+  ): Bet & { result: R } {
+    const requestId = context.requestId ?? randomUUID();
+    const t = this.#now();
+    const { game } = spin;
+    const refuse = (status: number, message: string, reason: string): never => {
+      this.#event("freespin.rejected", userId, { game, requestId, reason, ip: context.ip });
+      throw new CasinoError(status, message);
+    };
+    this.tick();
+    if (!this.#store.activeSeason()) refuse(409, "This season is over. The next one starts soon!", "season");
+    const p = this.#store.player(userId);
+    if (!p) return refuse(404, "Open the casino first.", "player");
+    // Checked before the transaction (nothing can run in between: it's all synchronous), so the refusal's event is kept.
+    if (p.freeSpinAt !== null && t - p.freeSpinAt < spin.gapMs) refuse(409, `Your next free spin is ready in ${until(p.freeSpinAt + spin.gapMs - t)}.`, "notReady");
+    this.#activeSeed(userId);
+    try {
+      const r = this.#store.tx(() => {
+        const seed = this.#store.activeSeed(userId)!;
+        this.#store.setFreeSpinAt(userId, t);
+        const nonce = this.#store.takeNonce(seed.id);
+        const o = outcome({ serverSeed: seed.serverSeed, clientSeed: seed.clientSeed, nonce });
+        const after = o.payout > 0 ? this.#store.move(userId, o.payout, "freespin", `${game}:${requestId}`, t) : this.#store.balance(userId);
+        const saved = this.#store.addBet({
+          userId,
+          game,
+          amount: 0,
+          payout: o.payout,
+          multiplierBp: 0,
+          detail: o.detail,
+          seedId: seed.id,
+          nonce,
+          houseEdgeBp: spin.houseEdgeBp,
+          bonus: 0,
+          balanceAfter: after,
+          at: t,
+        });
+        return { saved, o, seed };
+      });
+      this.#event("freespin.settled", userId, {
+        game,
+        requestId,
+        betId: r.saved.id,
+        ...spin.fields,
+        ...r.o.log,
+        payout: r.saved.payout,
+        balanceAfter: r.saved.balanceAfter,
+        seedId: r.seed.id,
+        serverHash: r.seed.serverHash,
+        clientSeed: r.seed.clientSeed,
+        nonce: r.saved.nonce,
+        houseEdgeBp: spin.houseEdgeBp,
+        ip: context.ip,
+      });
+      return { ...r.saved, result: r.o.result };
+    } catch (error) {
+      this.#event("freespin.error", userId, { game, requestId, error: (error as Error).message });
+      throw error;
+    }
+  }
+
   /** Refuses a bet: a `bet.rejected` event with the reason, then the error for the player. */
   rejectBet(userId: string, game: string, status: number, message: string, reason: string, fields: Record<string, unknown>, context: { requestId?: string; ip?: string } = {}): never {
     this.#event("bet.rejected", userId, { game, requestId: context.requestId, reason, ...fields, ip: context.ip });

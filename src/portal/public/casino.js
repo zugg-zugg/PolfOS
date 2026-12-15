@@ -5,6 +5,7 @@
 import { api, fill, h } from "./lib.js";
 import * as sound from "./sounds.js";
 import { createMinesVerifier, minesArt, mult as minesMult } from "./mines.js";
+import { bayouArt, bayouHistoryText, createBayouVerifier } from "./bayou.js";
 import { createBlackjackVerifier } from "./blackjack.js";
 
 const BP = 10_000;
@@ -16,6 +17,8 @@ const KENO_RISKS = [["classic", "Classic"], ["low", "Low"], ["medium", "Medium"]
  * the Featured Game spotlight, which rotates through the playable games.
  */
 const GAMES = [
+  { id: "bayou", added: "2026-12-15", name: "Bayou Big Wheel", text: "Spin the riverboat wheel. A free spin every day!", art: bayouArt, bg: "url(/img/bayou/deck-1.png) center/cover",
+    hook: "FREE SPIN DAILY", pitch: "Climb aboard the Polfwack Belle and put your chips on the big wheel. Land the Belle to spin the bonus wheel for up to 200×, and come back every day for a free spin on the house!" },
   { id: "plinkko", added: "2026-12-11", name: "Plinkko", text: "Drop the chip, watch it bounce. Up to 310×!", art: plinkkoArt, bg: "var(--navy)",
     hook: "UP TO 310×", pitch: "Drop a chip through the pegs and watch it bounce into a prize slot. Pick 8 to 16 rows and Low, Medium or High risk: the edge slots pay up to 310×." },
   { id: "mines", added: "2026-12-12", name: "Mines", text: "Find the stars, dodge the mines. Cash out anytime!", art: minesArt, bg: "var(--felt)",
@@ -33,7 +36,9 @@ const GAMES = [
 const NEW_DAYS = 30;
 const isNew = (g) => Boolean(g.added) && Date.now() - Date.parse(`${g.added}T00:00:00Z`) < NEW_DAYS * 86_400_000;
 const PLAYABLE = GAMES.filter((g) => g.id).sort((a, b) => b.added.localeCompare(a.added));
-const GAME_NAMES = Object.fromEntries(PLAYABLE.map((g) => [g.id, g.name]));
+const GAME_NAMES = { ...Object.fromEntries(PLAYABLE.map((g) => [g.id, g.name])), "bayou-free": "Bayou Big Wheel" };
+/** The window a game's bets were made in (free spins happen in the wheel's window). */
+const windowFor = (game) => (game === "bayou-free" ? "bayou" : game);
 /** The Game Room order: playable games newest first, then the Coming Soon ones. */
 const ROOM = [...PLAYABLE, ...GAMES.filter((g) => !g.id)];
 const SPOT_MS = 8000;
@@ -54,7 +59,7 @@ function slotColour(index, count) {
 const multColour = (bp) => (bp >= 10 * BP ? "#ff2a2a" : bp >= 2 * BP ? "#ff7a00" : bp >= BP ? "#ffd700" : "#fff27a");
 
 /** Shared between the casino's windows. */
-export const shared = { lobby: null, plinkko: null, keno: null, verify: null };
+export const shared = { lobby: null, plinkko: null, keno: null, bayou: null, verify: null };
 export const refreshLobby = () => shared.lobby?.refresh();
 
 // ---- the casino theme, picked by admins for everyone ----
@@ -134,6 +139,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
   let data = null;
   let tab = "lobby";
   let closed = false;
+  let freeSpin = null;
 
   async function load(enter) {
     try {
@@ -143,6 +149,9 @@ export function createCasinoLobby({ os, onSignedOut }) {
       fill(view, h("div", { class: "balloon", style: "margin:20px" }, error.message));
       return;
     }
+    // Bayou Big Wheel's daily free spin: a task, and the pop-up ad every time the lobby opens while one is waiting.
+    freeSpin = await api("/api/casino/bayou/free").catch(() => null);
+    if (enter && freeSpin?.ready && freeSpin.popup && !closed) os.open("bayou-ad");
     applyTheme(data.theme);
     if (data.me) skew = data.me.daily.now - Date.now();
     if (!closed) render();
@@ -173,6 +182,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
     void load(false);
     shared.plinkko?.refresh();
     shared.keno?.refresh();
+    shared.bayou?.refresh();
   }
 
   /** Server time minus ours, so countdowns match the server. */
@@ -183,6 +193,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
     for (const c of el.querySelectorAll("[data-until]")) c.textContent = clockText(Number(c.dataset.until) - serverNow());
     const d = data?.me?.daily;
     if (d && !d.ready && serverNow() >= d.readyAt) void load(false);
+    else if (freeSpin?.enabled && !freeSpin.ready && serverNow() >= freeSpin.readyAt) void load(false);
   }, 1000);
   const countdown = (until) => h("b", { class: "cd", dataset: { until: String(until) } }, clockText(until - serverNow()));
 
@@ -252,6 +263,9 @@ export function createCasinoLobby({ os, onSignedOut }) {
     return h("div", { class: "tp" },
       h("div", { class: "tps" }, h("h5", {}, "Casino Tasks"), h("ul", {},
         h("li", {}, !data.season ? h("span", { style: "color:#555" }, "Punching is paused between seasons") : me.daily.ready ? h("button", { class: "link", type: "button", onclick: punch }, "Punch my daily card") : h("span", { style: "color:#555" }, "Next punch in ", countdown(me.daily.readyAt))),
+        freeSpin?.enabled ? h("li", {}, freeSpin.ready
+          ? h("button", { class: "link", type: "button", style: "font-weight:bold;color:var(--red)", onclick: () => go("bayou") }, "Take my free Bayou Big Wheel spin!")
+          : h("span", { style: "color:#555" }, "Next free spin in ", countdown(freeSpin.readyAt))) : null,
         h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("casino-history") }, "View my bet history")),
         h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("casino-fair") }, "Verify a bet")),
         h("li", {}, h("button", { class: "link", type: "button", onclick: () => go("casino-fair") }, "Change my client seed")),
@@ -280,8 +294,8 @@ export function createCasinoLobby({ os, onSignedOut }) {
       h("div", { class: "feature" },
         h("div", { class: "lbl" }, "BIGGEST WIN TODAY"),
         h("div", { class: "led" }, top ? num(top.payout) : "0"),
-        h("button", { class: "go", type: "button", style: "height:40px;padding:0 24px;font-size:18px;justify-self:end", onclick: () => go(GAME_NAMES[top?.game] ? top.game : "plinkko") }, `Play ${GAME_NAMES[top?.game] ?? "Plinkko"} Now! »`),
-        h("div", { style: "grid-column:span 2" }, top ? `${top.name} hit ${exact(top.multiplierBp)} on ${GAME_NAMES[top.game] ?? top.game} today. Your turn!` : "No big wins yet today. Be the first!")));
+        h("button", { class: "go", type: "button", style: "height:40px;padding:0 24px;font-size:18px;justify-self:end", onclick: () => go(GAME_NAMES[top?.game] ? windowFor(top.game) : "plinkko") }, `Play ${GAME_NAMES[top?.game] ?? "Plinkko"} Now! »`),
+        h("div", { style: "grid-column:span 2" }, top ? (top.game === "bayou-free" ? `${top.name} won ${num(top.payout)} chips on a free Bayou Big Wheel spin today. Your turn!` : `${top.name} hit ${exact(top.multiplierBp)} on ${GAME_NAMES[top.game] ?? top.game} today. Your turn!`) : "No big wins yet today. Be the first!")));
   }
 
   function room() {
@@ -487,6 +501,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
         h("h3", {}, "Mines"), "Pick a bet and 1 to 24 mines hidden on a 5×5 board, then turn tiles one at a time. Each star raises the multiplier; a mine loses the bet. Cash out whenever you like. More mines pay more per tile. Leave a round alone too long and it is cashed out for you (or your bet comes back if you hadn't turned a tile).",
         h("h3", {}, "Keno"), "Pick 1 to 10 numbers from 1 to 40 (or press Auto Pick), choose a risk level, and bet. The casino draws 10 numbers; the more of yours it draws, the more you win. The table under the board shows what each number of hits pays for your picks and risk. Low risk pays small amounts often; High pays nothing for most hit counts but a lot for the rare big ones. Every risk level returns the same over many bets: about 99 %. Auto mode places bets for you, with on-win and on-loss bet changes and stop-on-profit and loss limits.",
         h("h3", {}, "Blackjack"), "Bet and press Deal. Get closer to 21 than the dealer without going over. Picture cards count 10 and aces 1 or 11. Hit takes a card, Stand keeps your hand, Double doubles your bet for exactly one more card, and Split turns a pair into two hands (up to 4; split aces get one card each). Blackjack pays 3 to 2, other wins 1 to 1, and a tie gets your bet back. The dealer stands on soft 17 and checks for blackjack first. When the dealer shows an ace you can buy insurance for half your bet; it pays 2 to 1 if the dealer has blackjack. Cards come from an endless deck, so counting cards doesn't help. Blackjack's house edge comes from its rules: about 0.5 % with perfect play. Leave a round too long and your hands stand for you.",
+        h("h3", {}, "Bayou Big Wheel"), "Pick a chip value and click the symbols to put chips on them, then spin. The wheel has 54 segments: the fewer a symbol has, the more it pays (the multiplier on each plaque includes your chip). Land the Polfwack Belle and the bonus wheel spins: chips on the Belle pay whatever it lands on, up to 200×. Land Free Spin and your same bet spins 3 more times for free. Every symbol returns about 99 % over many spins. Once every 24 hours you get a free spin on the house: each symbol pays a fixed prize, and the Belle's is multiplied by the bonus wheel. A new season gives everyone their free spin back.",
         h("h3", {}, "Provably fair"), "Before you play you see a fingerprint (hash) of the casino's secret seed. You can set your own seed too. When you change seeds the old secret is revealed, and anyone can recompute every drop made with it in the Provably Fair window."));
     }
     return [seasonClock(), spotlight(), punchCard(), feature(), room()];
@@ -863,6 +878,7 @@ export function createFairness({ os, onSignedOut }) {
   const out = h("div", { class: "out" }, "Fill in a revealed server seed and press Verify.");
   const minesBox = createMinesVerifier();
   const blackjackBox = createBlackjackVerifier();
+  const bayouBox = createBayouVerifier();
   let tables = null;
   let keno = null;
   const rowsRow = h("div", { class: "row" }, "Rows / risk:", h("div", { style: "display:flex;gap:4px" }, v.rows, v.risk));
@@ -892,7 +908,8 @@ export function createFairness({ os, onSignedOut }) {
       h("div", { style: "display:flex;justify-content:flex-end" }, h("button", { class: "btn23", type: "button", onclick: verify }, "Verify")),
       out),
     minesBox.el,
-    blackjackBox.el);
+    blackjackBox.el,
+    bayouBox.el);
 
   async function load() {
     try {
@@ -922,11 +939,13 @@ export function createFairness({ os, onSignedOut }) {
         v.client.value = r.revealed.clientSeed;
         minesBox.seeds(r.revealed.serverSeed, r.revealed.clientSeed);
         blackjackBox.seeds(r.revealed.serverSeed, r.revealed.clientSeed);
+        bayouBox.seeds(r.revealed.serverSeed, r.revealed.clientSeed);
       }
       await load();
       shared.plinkko?.refresh();
       window.dispatchEvent(new CustomEvent("pc:seeds"));
       shared.keno?.refresh();
+      shared.bayou?.refresh();
     } catch (error) {
       if (error.status === 401) return onSignedOut();
       os.balloon("Provably Fair", error.message);
@@ -982,6 +1001,7 @@ export function createFairness({ os, onSignedOut }) {
     if (!b) return;
     if (b.game === "mines") return minesBox.prefill(b);
     if (b.game === "blackjack") return blackjackBox.prefill(b);
+    if (b.game === "bayou" || b.game === "bayou-free") return bayouBox.prefill(b);
     v.server.value = b.serverSeed ?? "";
     v.client.value = b.clientSeed;
     v.nonce.value = String(b.nonce);
@@ -1042,13 +1062,15 @@ export function createHistory({ os, onSignedOut }) {
             ? `Blackjack · ${b.detail.hands.map((x) => x.result).join(", ")}${b.detail.insurance ? " · insured" : ""}`
           : b.game === "keno"
             ? `Keno · ${b.detail.hits.length}/${b.detail.picks.length} hits · ${b.detail.risk}`
+          : b.game === "bayou" || b.game === "bayou-free"
+            ? bayouHistoryText(b)
             : `Plinkko ${b.detail.rows} · ${b.detail.risk}`),
-        h("td", { title: exact(b.multiplierBp) }, b.game === "mines" ? minesMult(b.multiplierBp) : shortMultiplier(b.multiplierBp)),
+        h("td", { title: exact(b.multiplierBp) }, b.game === "bayou-free" ? "FREE" : b.game === "mines" ? minesMult(b.multiplierBp) : shortMultiplier(b.multiplierBp)),
         h("td", { class: "n won", title: bonus ? [bonus.vipBp ? `${bonus.vip} +${pctBp(bonus.vipBp)}` : "", bonus.fullCardBp ? `Full card +${pctBp(bonus.fullCardBp)}` : ""].filter(Boolean).join(", ") : "" }, b.bonus ? `+${num(b.bonus)}` : ""),
         h("td", { class: `n ${net >= 0 ? "won" : "lost"}` }, `${net >= 0 ? "+" : "−"}${num(Math.abs(net))}`),
         h("td", {}, h("button", { class: "link", type: "button", onclick: () => verifyBet(os, b) }, "Verify"))));
     }
-    if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 7 }, "No bets yet. Go play Plinkko, Mines, Keno or Blackjack!")));
+    if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 7 }, "No bets yet. Go play Plinkko, Mines, Keno, Blackjack or Bayou Big Wheel!")));
   }
   const unwatch = watchTheme();
   void load(false);

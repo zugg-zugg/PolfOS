@@ -16,7 +16,7 @@ desktop ("PolfOS 2000", Windows XP era) with windows, a taskbar and desktop icon
 - **PolfIM**: an instant messenger with a buddy list, away messages and a lobby chat.
 - **PolfNet Navigator**: an old-style browser window showing the casino wiki.
 - **Control Panel**: admin settings. Only members with the `ADMIN_DISCORD_ROLE` Discord role can use it.
-- **Polfwack Casino**: a play-money casino with Plinkko, Mines, Keno and Blackjack so far, plus more planned.
+- **Polfwack Casino**: a play-money casino with Plinkko, Mines, Keno, Blackjack and Bayou Big Wheel so far, plus more planned.
 
 The Discord bot (`src/bot/`) handles slash commands for the TV. The older **Discord casino bot** is a
 separate project in a separate repo (`polfwack-casino`). Don't change it from here.
@@ -81,13 +81,13 @@ src/core/       shared config, the main SQLite store, the library, logging, JWT 
 src/web/        the old LAN admin page (kept as a fallback)
 src/portal/     the PolfOS site: server.ts (HTTP, sessions, routes), discord.ts (OAuth),
                 admin.ts, messenger.ts, viewers.ts,
-                casino-routes.ts, mines-routes.ts, keno-routes.ts, blackjack-routes.ts (casino APIs)
+                casino-routes.ts, mines-routes.ts, keno-routes.ts, blackjack-routes.ts, bayou-routes.ts (casino APIs)
 src/portal/public/  browser code: app.js (the desktop and window list), lib.js (h(), api()),
                 casino.js/.css (lobby, Plinkko, Provably Fair, Bet History, themes),
-                mines.js/.css, keno.js/.css, blackjack.js/.css, admin*.js (Control Panel), sounds.js, casino-wiki.js
+                mines.js/.css, keno.js/.css, blackjack.js/.css, bayou.js/.css (+ img/bayou/), admin*.js (Control Panel), sounds.js, casino-wiki.js
 src/casino/     casino logic: casino.ts (bets, ledger, seasons, VIP, punch card, settings, events),
                 store.ts (the casino's own SQLite file), fair.ts (seeds and random floats),
-                plinkko.ts, keno.ts, mines.ts + mines-game.ts, blackjack.ts + blackjack-game.ts
+                plinkko.ts, keno.ts, mines.ts + mines-game.ts, blackjack.ts + blackjack-game.ts, bayou.ts
 test/           one *.test.ts per area, e.g. casino.test.ts, keno.test.ts, mines.test.ts
 docs/casino-previews/  the owner's design references for the casino look
 ```
