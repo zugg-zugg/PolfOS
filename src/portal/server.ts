@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer } from "node:https";
@@ -126,7 +126,7 @@ export function createPortalServer(deps: PortalDeps): Server {
   const relayOrigin = new URL(deps.streamUrl).origin;
   const files = loadFiles(deps.publicDir ?? join(import.meta.dirname, "public"));
   const hlsJs = deps.hlsJsFile ?? join(import.meta.dirname, "../../node_modules/hls.js/dist/hls.min.js");
-  files.set("/vendor/hls.min.js", { body: readFileSync(hlsJs), type: TYPES[".js"]! });
+  files.set("/vendor/hls.min.js", publicFile(readFileSync(hlsJs), TYPES[".js"]!));
 
   const headers = {
     "Content-Security-Policy": [
@@ -370,7 +370,13 @@ export function createPortalServer(deps: PortalDeps): Server {
 
     const file = method === "GET" ? files.get(url.pathname === "/" ? "/index.html" : url.pathname) : undefined;
     if (!file) return send(res, 404, { error: "Not found." });
-    res.writeHead(200, { ...headers, "Content-Type": file.type, "Cache-Control": "no-cache" });
+    // no-cache: browsers check before each use, so a deploy shows at once. The ETag makes that check a
+    // tiny 304 when the file hasn't changed.
+    if (req.headers["if-none-match"]?.split(/\s*,\s*/).includes(file.etag)) {
+      res.writeHead(304, { ...headers, ETag: file.etag, "Cache-Control": "no-cache" });
+      return void res.end();
+    }
+    res.writeHead(200, { ...headers, "Content-Type": file.type, ETag: file.etag, "Cache-Control": "no-cache" });
     res.end(file.body);
   }
 
@@ -443,14 +449,25 @@ export async function readJson(req: IncomingMessage): Promise<unknown> {
   }
 }
 
+interface PublicFile {
+  body: Buffer;
+  type: string;
+  /** A hash of the body, so a browser can ask "has it changed?" and get a 304. */
+  etag: string;
+}
+
+function publicFile(body: Buffer, type: string): PublicFile {
+  return { body, type, etag: `"${createHash("sha256").update(body).digest("base64url").slice(0, 27)}"` };
+}
+
 /** Read once at startup. Only these files are ever served: URLs never reach the disk. */
-function loadFiles(dir: string): Map<string, { body: Buffer; type: string }> {
-  const files = new Map<string, { body: Buffer; type: string }>();
+function loadFiles(dir: string): Map<string, PublicFile> {
+  const files = new Map<string, PublicFile>();
   for (const e of readdirSync(dir, { recursive: true, withFileTypes: true })) {
     const type = TYPES[extname(e.name).toLowerCase()];
     if (!e.isFile() || !type) continue;
     const path = join(e.parentPath, e.name);
-    files.set(`/${relative(dir, path).split(sep).join("/")}`, { body: readFileSync(path), type });
+    files.set(`/${relative(dir, path).split(sep).join("/")}`, publicFile(readFileSync(path), type));
   }
   return files;
 }

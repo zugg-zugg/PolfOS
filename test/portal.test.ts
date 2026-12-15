@@ -165,12 +165,13 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[], wit
   });
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-  async function call(path: string, { cookie = "", method = "GET", body = undefined as unknown, xrw = true } = {}) {
+  async function call(path: string, { cookie = "", method = "GET", body = undefined as unknown, xrw = true, headers = {} as Record<string, string> } = {}) {
     const res = await fetch(base + path, {
       method,
       redirect: "manual",
       headers: {
         cookie,
+        ...headers,
         ...(xrw && method !== "GET" ? { "X-Requested-With": "fetch" } : {}),
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
       },
@@ -378,6 +379,22 @@ test("pages carry a strict policy that allows only the relay for video", async (
   assert.equal(page.headers.get("x-frame-options"), "DENY");
   assert.equal((await call("/vendor/hls.min.js")).status, 200);
   assert.equal((await call("/../package.json")).status, 404);
+});
+
+test("page files are checked before each use: an ETag, and a 304 when unchanged", async (t) => {
+  const { call } = await start(t);
+  const first = await call("/app.js");
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("cache-control"), "no-cache");
+  const etag = first.headers.get("etag")!;
+  assert.match(etag, /^"[\w-]{27}"$/);
+  const again = await call("/app.js", { headers: { "If-None-Match": etag } });
+  assert.equal(again.status, 304);
+  assert.equal(again.text, "");
+  assert.equal(again.headers.get("etag"), etag);
+  assert.equal((await call("/app.js", { headers: { "If-None-Match": '"stale"' } })).status, 200);
+  assert.notEqual((await call("/portal.css")).headers.get("etag"), etag, "each file has its own tag");
+  assert.ok((await call("/vendor/hls.min.js")).headers.get("etag"));
 });
 
 test("every file the watch page refers to is served", async (t) => {
