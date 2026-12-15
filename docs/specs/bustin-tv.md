@@ -164,7 +164,7 @@ keeps internal auth.
 `.env.example`, `docker-compose.yml` (port `${RELAY_AUTH_BIND}:8097`), `main.ts` wiring.
 Tests: every allow and refuse case above.
 
-### [ ] 3. Store: tables and ledger kinds (casino migration)
+### [x] 3. Store: tables and ledger kinds (casino migration)
 `bustin_channels`, `bustin_broadcasts`, `bustin_follows`, `bustin_mods`, `bustin_bans`,
 `bustin_chat`, `bustin_emotes`, `bustin_emote_reports`, `bustin_donations`, `bustin_subs`.
 Ledger kinds `bustin_give`, `bustin_get`. Settings keys `bustinMaxLive`, `bustinHouseCutBp`,
