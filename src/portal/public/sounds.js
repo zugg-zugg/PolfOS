@@ -273,3 +273,41 @@ export const cashout = (multiplier = 1) =>
     run.forEach((f, i) => note(f, i * 0.07, 0.4, { type: "square", volume: 0.08, attack: 0.004, bus: casinoBus }));
     [1567.98, 2093].forEach((f, i) => note(f, run.length * 0.07 + i * 0.06, 0.18, { type: "square", volume: 0.05, attack: 0.002, bus: casinoBus }));
   });
+
+// ---- Bayou Big Wheel (casino channel) ----
+
+/** A peg passing the leather flapper: a dry wooden click. */
+export const bayouPeg = () =>
+  casino(() => {
+    note(260 + Math.random() * 40, 0, 0.04, { type: "square", volume: 0.05, attack: 0.001, bus: casinoBus });
+    note(1700 + Math.random() * 200, 0, 0.015, { type: "triangle", volume: 0.05, attack: 0.001, bus: casinoBus });
+  });
+
+/** The bonus wheel's lighter brass pegs. */
+export const bayouBonusPeg = () => casino(() => note(1250 + Math.random() * 80, 0, 0.03, { type: "triangle", volume: 0.07, attack: 0.001, bus: casinoBus }));
+
+/** A squeezebox-style run up a G chord: two reeds a little out of tune with each other, like an accordion. Longer for a big win. */
+export const bayouWin = (big = false) =>
+  casino(() => {
+    const run = big ? [392, 493.88, 587.33, 783.99, 987.77, 1174.66] : [392, 493.88, 587.33, 783.99];
+    run.forEach((f, i) => {
+      for (const detune of [-9, 9]) note(f, i * 0.11, 0.32, { type: "sawtooth", volume: 0.035, attack: 0.02, detune, bus: casinoBus });
+    });
+    const end = run.length * 0.11;
+    for (const f of [392, 493.88, 587.33]) for (const detune of [-9, 9]) note(f, end, big ? 1.1 : 0.7, { type: "sawtooth", volume: 0.03, attack: 0.03, detune, bus: casinoBus });
+  });
+
+/** A loss: two low squeezebox notes, down a step. */
+export const bayouLose = () =>
+  casino(() => [[220, 0], [196, 0.16]].forEach(([f, at]) => {
+    for (const detune of [-8, 8]) note(f, at, 0.35, { type: "sawtooth", volume: 0.03, attack: 0.02, detune, bus: casinoBus });
+  }));
+
+/** The riverboat's steam whistle: a three-note chord that swells in, for the Belle and a Free Spin. */
+export const bayouWhistle = () =>
+  casino(() => {
+    for (const f of [466.16, 587.33, 698.46]) {
+      note(f, 0, 1.1, { type: "triangle", volume: 0.07, attack: 0.12, bus: casinoBus });
+      note(f, 0, 1.1, { type: "sine", volume: 0.05, attack: 0.15, detune: 12, bus: casinoBus });
+    }
+  });

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Casino, CASINO_SETTINGS, type CasinoSetting, CasinoError, THEMES } from "../casino/casino.ts";
 import { RISKS } from "../casino/plinkko.ts";
 import type { Store } from "../core/store.ts";
+import { bayouRoutes } from "./bayou-routes.ts";
 import { kenoRoutes } from "./keno-routes.ts";
 import { HttpError, type PortalHandler, parse, readJson } from "./server.ts";
 
@@ -176,6 +177,7 @@ export function casinoRoutes(o: { casino: Casino; store: Store; now: () => numbe
       casino.events(Number(url.searchParams.get("after")) || 0, Math.min(EVENTS_PAGE, Number(url.searchParams.get("limit")) || EVENTS_PAGE)),
 
     ...kenoRoutes(o),
+    ...bayouRoutes(o),
   };
   return Object.fromEntries(Object.entries(routes).map(([k, fn]) => [k, wrap(fn)]));
 }

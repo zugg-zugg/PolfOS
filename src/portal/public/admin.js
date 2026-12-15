@@ -4,6 +4,7 @@
 
 import { api, clock, fill, h } from "./lib.js";
 import { kenoAdminSection } from "./keno-admin.js";
+import { bayouAdminSection } from "./bayou-admin.js";
 import * as sound from "./sounds.js";
 import { minesSection } from "./admin-mines.js";
 import { blackjackSection } from "./admin-blackjack.js";
@@ -247,7 +248,7 @@ export function createAdmin({ onSignedOut }) {
     },
 
     async casino() {
-      const [c, mines, kenoSection, blackjack] = await Promise.all([load("/api/admin/casino"), load("/api/admin/casino/mines"), kenoAdminSection({ load, act }), load("/api/admin/casino/blackjack")]);
+      const [c, mines, kenoSection, blackjack, bayouSection] = await Promise.all([load("/api/admin/casino"), load("/api/admin/casino/mines"), kenoAdminSection({ load, act }), load("/api/admin/casino/blackjack"), bayouAdminSection({ load, act })]);
       if (!c) return null;
       const n = (v) => Number(v).toLocaleString();
       const pct = (x) => `${(x * 100).toFixed(2)} %`;
@@ -296,9 +297,10 @@ export function createAdmin({ onSignedOut }) {
         h("fieldset", { class: "group" }, h("legend", {}, "Rules"),
           field("houseEdgeBp", "House edge", "%", 100),
           field("maxPayout", "Max payout per bet, bonuses included (0 = off)", "chips"),
-          h("div", { class: "muted" }, "One house edge for the whole casino: Plinkko, Mines and Keno rescale their tables to it, so players get back 100 % minus the edge over many bets (before VIP and full-card bonuses). A Mines round keeps the edge it started with. The max payout applies to every game; Mines and Keno can set a lower one of their own. Blackjack is the exception: it pays the classic 3:2 and 1:1, and its edge (about 0.5 %) comes from its rules.")),
+          h("div", { class: "muted" }, "One house edge for the whole casino: Plinkko, Mines, Keno and Bayou Big Wheel rescale their tables to it, so players get back 100 % minus the edge over many bets (before VIP and full-card bonuses). A Mines round keeps the edge it started with. The max payout applies to every game; Mines, Keno and Bayou Big Wheel can set a lower one of their own (Bayou's daily free spin is never capped). Blackjack is the exception: it pays the classic 3:2 and 1:1, and its edge (about 0.5 %) comes from its rules.")),
         mines ? minesSection(mines, act) : null,
         kenoSection,
+        bayouSection,
         blackjack ? blackjackSection(blackjack, act) : null,
         h("fieldset", { class: "group" }, h("legend", {}, "Daily punch card"),
           h("table", { class: "cp-table" }, h("tr", {}, days.map((_, i) => h("th", {}, `Day ${i + 1}`))), h("tr", {}, days.map((k, i) => h("td", {}, box(k, `Day ${i + 1} chips`))))),

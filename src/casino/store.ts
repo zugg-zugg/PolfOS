@@ -166,6 +166,10 @@ CREATE TABLE blackjack_rounds (
 CREATE UNIQUE INDEX blackjack_open_round ON blackjack_rounds (user_id) WHERE status = 'open';
 CREATE INDEX blackjack_rounds_status ON blackjack_rounds (status, updated_at);
 `,
+  // 7: Bayou Big Wheel's daily free spin: when each player last took it (cleared by the season reset).
+  `
+ALTER TABLE players ADD COLUMN free_spin_at INTEGER;
+`,
 ];
 
 export interface Player {
@@ -181,6 +185,8 @@ export interface Player {
   punchAt: number | null;
   /** Their full-card win bonus runs until this time. */
   bonusUntil: number | null;
+  /** When they last took Bayou Big Wheel's daily free spin. */
+  freeSpinAt: number | null;
   /** The season their balance belongs to. */
   seasonId: number | null;
   joinedAt: number;
@@ -261,7 +267,7 @@ export interface CasinoEvent {
   data: Record<string, unknown>;
 }
 
-export type LedgerKind = "grant" | "bet" | "payout" | "bonus" | "daily" | "season" | "adjust";
+export type LedgerKind = "grant" | "bet" | "payout" | "bonus" | "daily" | "freespin" | "season" | "adjust";
 
 export class CasinoStore {
   readonly #db: Database.Database;
@@ -435,6 +441,11 @@ export class CasinoStore {
     );
   }
 
+  /** Records a daily free spin (Bayou Big Wheel). Call inside tx(). */
+  setFreeSpinAt(userId: string, at: number): void {
+    this.#run("UPDATE players SET free_spin_at = ? WHERE user_id = ?", at, userId);
+  }
+
   /** Players seen since a time, newest first. */
   online(since: number): Player[] {
     return this.#players("WHERE seen_at >= ? ORDER BY seen_at DESC", since);
@@ -448,7 +459,7 @@ export class CasinoStore {
   #players(rest: string, ...args: unknown[]): Player[] {
     return this.#all<Omit<Player, "nitro" | "booster"> & { nitro: number; booster: number }>(
       `SELECT user_id AS userId, name, avatar, nitro, booster, xp, streak, punch_at AS punchAt, bonus_until AS bonusUntil,
-              season_id AS seasonId, joined_at AS joinedAt, seen_at AS seenAt FROM players ${rest}`,
+              free_spin_at AS freeSpinAt, season_id AS seasonId, joined_at AS joinedAt, seen_at AS seenAt FROM players ${rest}`,
       ...args,
     ).map((p) => ({ ...p, nitro: p.nitro === 1, booster: p.booster === 1 }));
   }
@@ -562,9 +573,9 @@ export class CasinoStore {
     return withPlaces(all).slice(0, limit);
   }
 
-  /** The new season's reset for everything but XP: punch cards and full-card bonuses. Call inside tx(). */
+  /** The new season's reset for everything but XP: punch cards, full-card bonuses and daily free spins. Call inside tx(). */
   resetPlayers(seasonId: number): void {
-    this.#run("UPDATE players SET streak = 0, punch_at = NULL, bonus_until = NULL, season_id = ?", seasonId);
+    this.#run("UPDATE players SET streak = 0, punch_at = NULL, bonus_until = NULL, free_spin_at = NULL, season_id = ?", seasonId);
   }
 
   /** The season-end reminders (in hours before the end) a player has already been shown. */

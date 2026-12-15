@@ -15,6 +15,7 @@ import { createAdmin } from "./admin.js";
 import { createCasinoLobby, createFairness, createHistory, createPlinkko, startSeasonNotices } from "./casino.js";
 import { createMines } from "./mines.js";
 import { createKeno } from "./keno.js";
+import { createBayou, createFreeSpinAd } from "./bayou.js";
 import { createBlackjack } from "./blackjack.js";
 import { Snow } from "./snow.js";
 import * as sound from "./sounds.js";
@@ -302,6 +303,22 @@ const APPS = {
     pad: false,
     create: () => createBlackjack({ os, onSignedOut: () => signedOut() }),
   },
+  bayou: {
+    title: "Bayou Big Wheel — Polfwack Casino",
+    icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    casino: true,
+    size: [960, 820],
+    pad: false,
+    create: () => createBayou({ os, onSignedOut: () => signedOut() }),
+  },
+  "bayou-ad": {
+    title: "*** YOU'VE WON A FREE SPIN!!! ***",
+    icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    casino: true,
+    size: [440, 500],
+    pad: false,
+    create: () => createFreeSpinAd({ os }),
+  },
   "casino-fair": {
     title: "Provably Fair — Polfwack Casino",
     icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
@@ -404,6 +421,7 @@ function showDesktop(user) {
 /** What the messenger may do with the desktop. */
 const os = {
   open: (id, spec) => openApp(id, spec),
+  close: (id) => windows.has(id) && closeWindow(id),
   get: (id) => windows.get(id),
   focused: (id) => {
     const w = windows.get(id);

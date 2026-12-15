@@ -1,7 +1,7 @@
 # Polfwack Casino
 
 A desktop app on the watch portal (PolfOS): **Polfwack Casino** opens the lobby, and from there
-**Plinkko** and **Keno**. Players are the portal's viewers, so the casino uses their Discord
+**Plinkko**, **Mines**, **Keno**, **Blackjack** and **Bayou Big Wheel**. Players are the portal's viewers, so the casino uses their Discord
 name and picture. Screens: `docs/casino-screens/`. Design references: `docs/casino-previews/`.
 
 ## Pieces
@@ -25,6 +25,10 @@ name and picture. Screens: `docs/casino-screens/`. Design references: `docs/casi
 | `src/casino/blackjack-game.ts` | Blackjack rounds on the casino's books: start, actions, stale rounds, settings. See [Blackjack](#blackjack). |
 | `src/portal/blackjack-routes.ts` | `/api/casino/blackjack/*` for players, `/api/admin/casino/blackjack/*` for the Control Panel. |
 | `src/portal/public/blackjack.js`, `blackjack.css`, `admin-blackjack.js` | The Blackjack window (both themes), its check in the Provably Fair window, and the Control Panel's Blackjack section. |
+| `src/casino/bayou.ts` | Bayou Big Wheel: the 54-segment wheel, the bonus wheel, Free Spin re-spins and the daily free spin. Maths pure; settings and checks. See [Bayou Big Wheel](#bayou-big-wheel). |
+| `src/portal/bayou-routes.ts` | `/api/casino/bayou`, `/bayou/bet`, `/bayou/free` (GET state, POST spin); `/api/admin/casino/bayou` and `/bayou/settings`. |
+| `src/portal/public/bayou.js`, `bayou.css`, `bayou-admin.js` | The Bayou Big Wheel window (both themes), the lobby's free-spin pop-up ad, its check in the Provably Fair window, and its Control Panel section. |
+| `src/portal/public/img/bayou/` | The owner's pixel art: decks 2 and 3 are the game's backgrounds (they rotate), deck 1 is the lobby tile, and the captain's four poses. |
 
 ## The daily punch card
 
@@ -381,3 +385,69 @@ Same table and log line as the rest (`component: "casino"`). Types: `blackjack.s
 `bet.rejected` (`game: "blackjack"`, `action`, `reason`), `bet.error`, and `settings.blackjack.<key>`
 (before and after). Round events carry `game`, `roundId`, `requestId`, `ip`, `amount`, `staked`,
 `balanceBefore`, `balanceAfter`, `seedId`, `serverHash`, `clientSeed`, `nonce` and `maxPayout`.
+
+## Bayou Big Wheel
+
+A money wheel on a riverboat deck at dusk. The player puts chips on one or more symbols and spins;
+the wheel lands on one of 54 segments.
+
+| Symbol | Segments | Pays at a 1 % edge (stake included) |
+|---|---|---|
+| Crawfish | 23 | 2.202× |
+| Catfish | 15 | 3.3764× |
+| Gator | 7 | 7.2351× |
+| Fleur-de-lis | 4 | 12.6615× |
+| Banjo | 2 | 25.3231× |
+| Lucky Moon | 1 | 50.6463× |
+| Polfwack Belle | 1 | the bonus wheel: 21.46× to 200× |
+| Free Spin | 1 | 3 free re-spins of the same bet |
+
+- **Free Spin** re-spins the whole bet 3 times at no cost. A Free Spin landed during the re-spins pays
+  nothing, so it never retriggers. It's one bet: one stake, one payout, one row in `bets`.
+- **The Belle** spins a 12-segment bonus wheel, and only the chips on the Belle are paid by it. Its top
+  segment is 200× at a 1 % edge; the others scale so the Belle returns the same as every other symbol.
+- **The maths.** A bet sees 1 + 3/54 spins on average, so a symbol with k segments pays
+  (1 - edge) · 54 / k / (57/54), floored to a basis point. Every symbol returns 1 - edge (to within
+  0.005 %), never more. Everything moves with the casino-wide house edge.
+- **The daily free spin.** Once every 24 hours (rolling, from the last one) a player spins for free.
+  Each symbol pays a fixed prize (defaults 250 / 500 / 1,000 / 2,500 / 5,000 / 10,000, and the Belle
+  10,000 × the bonus wheel), a Free Spin gives 3 more, and no max payout applies. It averages about
+  10,900 chips, mostly from the Belle (up to 2,000,000). A new season gives everyone their free spin
+  back (`players.free_spin_at`, migration 7, is cleared by the season reset). It's paid as its own
+  ledger kind, `freespin`, and saved as a bet of 0 under the game `bayou-free`, so it verifies and
+  shows in Bet History while the wheel's own takings stay true. No VIP or full-card bonus.
+- **The lobby pop-up.** Each time the lobby opens while a free spin is waiting, a 2000s-style pop-up
+  ad window opens (`bayou-ad`); its button opens the wheel. Admins can turn it off.
+
+### Fairness
+
+Each bet takes 8 floats from the seeds and nonce: float 0 picks the segment (floor(f · 54), counting
+clockwise from the Belle under the flapper), floats 1-3 the re-spins (used only after a Free Spin),
+and floats 4-7 the bonus wheel for spin 0-3 (floor(f · 12), used only when that spin is the Belle).
+The bonus wheel's values depend on the edge, which is stored on the bet. The Provably Fair window's
+Bayou box repeats it, for bets and free spins alike. `test/bayou.test.ts` checks the browser copy of
+the wheel and its maths against the server's.
+
+### Bayou Big Wheel settings (Control Panel, Casino tab, Bayou Big Wheel)
+
+| Setting | Default | Notes |
+|---|---|---|
+| Open | On | Off refuses bets and free spins. |
+| Min bet / max bet | Off / off | All the chips on one spin together. 0 = off. |
+| Max payout per bet | Off | 0 = off. The casino-wide cap also applies; the lower wins. Never applies to the daily free spin. |
+| Spin animation | 6,000 ms | 1-15 seconds. Re-spins take 60 % of it. |
+| Daily free spin | On, every 24 hours | 1-168 hours. |
+| Lobby pop-up ad | On | |
+| Free spin prizes | 250 … 10,000 | One per symbol; the Belle's is multiplied by the bonus wheel. |
+
+The section also shows each symbol's multiplier and return, the wheel's takings, and the free spins
+paid out (count, total, average). Every change is a `settings.bayou<Name>` event and a "bayou
+setting" line in the admin history.
+
+### Bayou Big Wheel events
+
+Bets use `bet.settled` (`game: "bayou"`, plus `chips`, `landed` (each spin's symbol), `bonusBp`
+and `respins`), `bet.bonus`, `bet.rejected` (reasons `disabled`, `symbol`, `amount`, `minBet`,
+`maxBet`, `funds`, `season`, `rate`) and `bet.error`. Daily free spins use `freespin.settled`
+(`game: "bayou-free"`, `prizes`, `landed`, `bonusBp`, `payout`, `balanceAfter`, the seeds and nonce),
+`freespin.rejected` (`season`, `player`, `notReady`) and `freespin.error`.

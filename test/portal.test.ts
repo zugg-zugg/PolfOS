@@ -850,3 +850,51 @@ test("Keno on the portal: bets settle on the server, and its settings are admin-
   assert.ok(events.some((e: any) => e.type === "bet.rejected" && e.data.reason === "disabled"));
   assert.ok(events.some((e: any) => e.type === "settings.kenoMaxBet" && e.userId === "500000000000000005"));
 });
+
+test("Bayou Big Wheel on the portal: bets and the daily free spin settle on the server, and its settings are admin-only and audited", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, store } = await start(t, ADMIN, undefined, true);
+  const player = await login(user("400000000000000004"));
+  const admin = await login(user("500000000000000005", [ROLE, ADMIN]));
+  await call("/api/casino/enter", { method: "POST", cookie: player });
+
+  const info = (await call("/api/casino/bayou", { cookie: player })).json;
+  assert.equal(info.enabled, true);
+  assert.equal(info.wheel.length, 54);
+  assert.equal(info.freeSpin.ready, true);
+  assert.equal((await call("/api/casino/bayou/free", { cookie: player })).json.ready, true);
+
+  const bet = await call("/api/casino/bayou/bet", { method: "POST", cookie: player, body: { chips: { crawfish: 100, gator: 50 }, requestId: "b-1" } });
+  assert.equal(bet.status, 200);
+  assert.ok(bet.json.spins.length === 1 || bet.json.spins.length === 4);
+  assert.equal(bet.json.balance, 20_000 - 150 + bet.json.payout + (bet.json.bonus?.amount ?? 0));
+  assert.equal((await call("/api/casino/bayou/bet", { method: "POST", cookie: player, body: { chips: { freespin: 10 } } })).status, 400);
+  assert.equal((await call("/api/casino/bayou/bet", { method: "POST", cookie: player, body: { chips: {} } })).status, 400);
+  assert.equal((await call("/api/casino/bayou/bet", { method: "POST", cookie: player, body: { chips: { crawfish: 10 ** 9 } } })).status, 409);
+
+  const free = await call("/api/casino/bayou/free", { method: "POST", cookie: player, body: {} });
+  assert.equal(free.status, 200);
+  assert.ok(free.json.payout >= 250);
+  assert.equal(free.json.freeSpin.ready, false);
+  assert.equal((await call("/api/casino/bayou/free", { method: "POST", cookie: player, body: {} })).status, 409);
+  const history = (await call("/api/casino/bets", { cookie: player })).json;
+  assert.deepEqual(history.slice(0, 2).map((b: any) => b.game), ["bayou-free", "bayou"]);
+  assert.equal(history[0].amount, 0);
+
+  assert.equal((await call("/api/admin/casino/bayou", { cookie: player })).status, 403);
+  assert.equal((await call("/api/admin/casino/bayou/settings", { method: "POST", cookie: player, body: { bayouEnabled: 0 } })).status, 403);
+  assert.equal((await call("/api/admin/casino/bayou/settings", { method: "POST", cookie: admin, body: { nope: 1 } })).status, 400);
+  const saved = await call("/api/admin/casino/bayou/settings", { method: "POST", cookie: admin, body: { bayouEnabled: 0, bayouFreeGator: 1234 } });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(store.adminLog(10).map((a) => a.action), ["bayou setting", "bayou setting"]);
+  assert.equal((await call("/api/casino/bayou/bet", { method: "POST", cookie: player, body: { chips: { crawfish: 1 } } })).status, 403);
+
+  const panel = (await call("/api/admin/casino/bayou", { cookie: admin })).json;
+  assert.equal(panel.settings.bayouFreeGator, 1234);
+  assert.deepEqual([panel.takings.all.wheel.bets, panel.takings.all.wheel.wagered, panel.takings.all.free.bets], [1, 150, 1]);
+  assert.ok(Math.abs(panel.returns.crawfish - 0.99) < 5e-5);
+  const events = (await call("/api/admin/casino/events?after=0", { cookie: admin })).json;
+  assert.ok(events.some((e: any) => e.type === "bet.settled" && e.data.game === "bayou" && e.data.requestId === "b-1"));
+  assert.ok(events.some((e: any) => e.type === "freespin.settled" && e.data.game === "bayou-free"));
+  assert.ok(events.some((e: any) => e.type === "freespin.rejected" && e.data.reason === "notReady"));
+});
