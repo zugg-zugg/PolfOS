@@ -12,6 +12,9 @@ import { MinesGame } from "../casino/mines-game.ts";
 import { securityFromEnv } from "../web/security.ts";
 import { Discord } from "./discord.ts";
 import { Bustin, mediamtxApi } from "../bustin/bustin.ts";
+import { BustinChat } from "../bustin/chat.ts";
+import { BustinEmotes } from "../bustin/emotes.ts";
+import { BustinMoney } from "../bustin/money.ts";
 import { createRelayAuthServer } from "./relay-auth.ts";
 import { createPortalServer } from "./server.ts";
 import { Viewers } from "./viewers.ts";
@@ -57,6 +60,8 @@ try {
     relayAuthSecret: env("RELAY_AUTH_SECRET", ""),
     // The relay's API over Tailscale, for Bustin.tv's live state: http://<VPS Tailscale IP>:9997
     relayApiUrl: env("RELAY_API_URL", ""),
+    // What streamers put in OBS's Server field. Default: RTMP on the relay's host.
+    rtmpUrl: env("BUSTIN_RTMP_URL", "") || `rtmp://${new URL(streamUrl).hostname}/bustin`,
     tls: security.tls
       ? { cert: readFileSync(security.tls.cert), key: readFileSync(security.tls.key) }
       : undefined,
@@ -104,11 +109,16 @@ const bustin = new Bustin({
   relay: c.relayApiUrl ? mediamtxApi(c.relayApiUrl, c.relayAuthSecret) : undefined,
 });
 bustin.startPoller();
+const viewers = new Viewers({ store, discord, roleId: c.roleId, adminRoleId: c.adminRoleId, secret: c.clientSecret, log });
+const money = new BustinMoney({ bustin, casinoStore });
+const chat = new BustinChat({ bustin, money, log, recheck: async (cookie) => (await viewers.check(cookie)) !== undefined });
+const emotes = new BustinEmotes({ bustin, money, dir: env("BUSTIN_EMOTE_DIR", "/data/bustin/emotes") });
+chat.setEmotes(emotes.lookup);
 const key = loadSigningKey(env("SIGNING_KEY_FILE", "/data/portal-signing-key.pem"));
 const server = createPortalServer({
   store,
   discord,
-  viewers: new Viewers({ store, discord, roleId: c.roleId, adminRoleId: c.adminRoleId, secret: c.clientSecret, log }),
+  viewers,
   key,
   settings: loadSettings(),
   log,
@@ -120,6 +130,7 @@ const server = createPortalServer({
   casino,
   mines,
   blackjack,
+  bustin: { bustin, money, chat, emotes, rtmpUrl: c.rtmpUrl },
   // Read-only, and only listed: the Control Panel searches it to build playlists.
   library: existsSync(mediaDir()) ? new Library(mediaDir(), () => store.libraryRoots()) : undefined,
 });

@@ -189,7 +189,7 @@ splat and sub and live events on the same stream, 180-day prune. Tests.
 PNG/GIF header check, size and dimension limits, files in `/data/bustin/emotes/`, served at
 `/bustin/emote/<id>` with a long cache. Routes accept a larger body only for uploads. Tests.
 
-### [ ] 8. Routes: `src/portal/bustin-routes.ts` and the overlay endpoint
+### [x] 8. Routes: `src/portal/bustin-routes.ts` and the overlay endpoint
 Viewer, streamer, mod and admin routes; `/bustin/overlay/events?key=` (no cookie, key only). Tests.
 
 ### [ ] 9. Navigator: sites, Location bar, Bookmarks

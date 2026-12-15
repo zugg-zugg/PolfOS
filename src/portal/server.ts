@@ -20,6 +20,7 @@ import { casinoRoutes } from "./casino-routes.ts";
 import type { BlackjackGame } from "../casino/blackjack-game.ts";
 import type { MinesGame } from "../casino/mines-game.ts";
 import { blackjackRoutes } from "./blackjack-routes.ts";
+import { type BustinDeps, bustinPublic, bustinRoutes } from "./bustin-routes.ts";
 import { minesRoutes } from "./mines-routes.ts";
 import { AWAY_MAX, MESSAGE_MAX, Messenger, MessengerError } from "./messenger.ts";
 import { LoginRefused, readCookie, SESSION_MAX_AGE_S, sessionCookie, type Viewer, type Viewers } from "./viewers.ts";
@@ -48,6 +49,8 @@ export interface PortalDeps {
   mines?: MinesGame;
   /** Blackjack, on the same casino books. Absent: its routes don't exist. */
   blackjack?: BlackjackGame;
+  /** Bustin.tv. Absent: its routes don't exist. */
+  bustin?: BustinDeps;
   /** The media library, so admins can find videos to add. */
   library?: Library;
   now?: () => number;
@@ -293,11 +296,13 @@ export function createPortalServer(deps: PortalDeps): Server {
     ...(deps.casino ? casinoRoutes({ casino: deps.casino, store, now }) : {}),
     ...(deps.mines ? minesRoutes({ mines: deps.mines, store, now }) : {}),
     ...(deps.blackjack ? blackjackRoutes({ blackjack: deps.blackjack, store, now }) : {}),
+    ...(deps.bustin ? bustinRoutes({ ...deps.bustin, key, store, messenger, streamUrl: deps.streamUrl, headers, now, streaming: STREAMING }) : {}),
     ...adminRoutes({ store, settings: deps.settings, log, now, logDir: deps.logDir, messenger, library: deps.library }),
 
     "POST /api/logout": async ({ req, res, viewer }) => {
       await viewers.logout(req.headers.cookie);
       messenger.endSession(viewer.session);
+      deps.bustin?.chat.endSession(viewer.session);
       res.setHeader("Set-Cookie", sessionCookie("", 0, secureCookies));
       return { ok: true };
     },
@@ -349,6 +354,8 @@ export function createPortalServer(deps: PortalDeps): Server {
         return redirect(res, `/?login=${error.reason}`);
       }
     }
+
+    if (deps.bustin && url.pathname.startsWith("/bustin/") && bustinPublic({ ...deps.bustin, headers }, req, res, url)) return;
 
     if (url.pathname.startsWith("/api/")) {
       const route = api[`${method} ${url.pathname}`];
@@ -421,6 +428,7 @@ export function createPortalServer(deps: PortalDeps): Server {
   server.on("close", () => {
     clearInterval(announcer);
     messenger.close();
+    deps.bustin?.chat.close();
   });
   return server;
 }
@@ -431,12 +439,12 @@ export function parse<T extends z.ZodType>(schema: T, body: unknown): z.infer<T>
   return result.data;
 }
 
-export async function readJson(req: IncomingMessage): Promise<unknown> {
+export async function readJson(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > MAX_BODY_BYTES) throw new HttpError(413, "Request too large.");
+    if (size > maxBytes) throw new HttpError(413, "Request too large.");
     chunks.push(chunk as Buffer);
   }
   const text = Buffer.concat(chunks).toString("utf8");

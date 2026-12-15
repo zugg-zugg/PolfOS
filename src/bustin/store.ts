@@ -487,6 +487,15 @@ export class BustinStore {
 
   // ---- names, from the casino's players ----
 
+  /** Members by name, for choosing mods. */
+  people(query: string, limit: number): { userId: string; name: string; avatar: string | null }[] {
+    const q = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    return this.#all<{ user_id: string; name: string; avatar: string | null }>(
+      "SELECT user_id, name, avatar FROM players WHERE name LIKE ? ESCAPE '\\' ORDER BY name COLLATE NOCASE LIMIT ?",
+      q, limit,
+    ).map((r) => ({ userId: r.user_id, name: r.name, avatar: r.avatar }));
+  }
+
   name(userId: string): string | undefined {
     return this.#all<{ name: string }>("SELECT name FROM players WHERE user_id = ?", userId)[0]?.name;
   }

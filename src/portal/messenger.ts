@@ -207,6 +207,12 @@ export class Messenger {
     this.#to(viewer.userId, `event: read\ndata: ${JSON.stringify({ from })}\n\n`);
   }
 
+  /** Sends one event to everyone in the list who has PolfOS open, such as a Bustin.tv go-live alert. */
+  notify(userIds: Iterable<string>, event: string, data: unknown): void {
+    const chunk = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    for (const id of userIds) this.#to(id, chunk);
+  }
+
   #to(userId: string, chunk: string): void {
     for (const s of this.#streams.get(userId) ?? []) s.res.write(chunk);
   }

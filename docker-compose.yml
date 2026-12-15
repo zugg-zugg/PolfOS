@@ -72,6 +72,7 @@ services:
       PORTAL_ALLOWED_HOSTS: ${PORTAL_ALLOWED_HOSTS:-}
       RELAY_AUTH_SECRET: ${RELAY_AUTH_SECRET:-}
       RELAY_API_URL: ${RELAY_API_URL:-}
+      BUSTIN_RTMP_URL: ${BUSTIN_RTMP_URL:-}
 
   streamer:
     <<: *common
