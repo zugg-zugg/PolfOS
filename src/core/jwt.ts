@@ -1,4 +1,4 @@
-import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, type KeyObject, sign } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, type KeyObject, sign, verify } from "node:crypto";
 import { existsSync, linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -9,6 +9,8 @@ import { dirname, join } from "node:path";
  */
 export interface SigningKey {
   privateKey: KeyObject;
+  /** The public half, to check tokens the relay passes on. */
+  publicKey: KeyObject;
   kid: string;
   /** The public key as a JSON Web Key Set, for /.well-known/jwks.json. */
   jwks: { keys: Record<string, string>[] };
@@ -41,12 +43,13 @@ export function loadSigningKey(file: string): SigningKey {
     }
   }
   const privateKey = createPrivateKey(readFileSync(file));
-  const jwk = createPublicKey(privateKey).export({ format: "jwk" }) as Record<string, string>;
+  const publicKey = createPublicKey(privateKey);
+  const jwk = publicKey.export({ format: "jwk" }) as Record<string, string>;
   // RFC 7638 thumbprint: the required members in lexical order.
   const kid = createHash("sha256")
     .update(JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y }))
     .digest("base64url");
-  return { privateKey, kid, jwks: { keys: [{ ...jwk, kid, alg: "ES256", use: "sig" }] } };
+  return { privateKey, publicKey, kid, jwks: { keys: [{ ...jwk, kid, alg: "ES256", use: "sig" }] } };
 }
 
 const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -68,4 +71,45 @@ export function relayToken(
   })}`;
   const signature = sign("sha256", Buffer.from(input), { key: key.privateKey, dsaEncoding: "ieee-p1363" });
   return `${input}.${signature.toString("base64url")}`;
+}
+
+/** What a valid relay token says. */
+export interface RelayClaims {
+  sub: string;
+  exp: number;
+  permissions: Permission[];
+}
+
+/**
+ * Checks a token this portal signed: ES256 with our key, not expired. Returns its
+ * claims, or null for anything else. The relay asks the portal, so the portal checks
+ * the same tokens the relay used to check itself.
+ */
+export function verifyRelayToken(key: SigningKey, token: string, now = Date.now()): RelayClaims | null {
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [head, body, signature] = parts as [string, string, string];
+  let header: { alg?: unknown; kid?: unknown };
+  let claims: { sub?: unknown; exp?: unknown; mediamtx_permissions?: unknown };
+  try {
+    header = JSON.parse(Buffer.from(head, "base64url").toString("utf8"));
+    claims = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (header.alg !== "ES256" || header.kid !== key.kid) return null;
+  const ok = verify(
+    "sha256",
+    Buffer.from(`${head}.${body}`),
+    { key: key.publicKey, dsaEncoding: "ieee-p1363" },
+    Buffer.from(signature, "base64url"),
+  );
+  if (!ok) return null;
+  if (typeof claims.exp !== "number" || claims.exp * 1000 <= now) return null;
+  if (typeof claims.sub !== "string" || !Array.isArray(claims.mediamtx_permissions)) return null;
+  const permissions = claims.mediamtx_permissions.filter(
+    (p): p is Permission =>
+      typeof p === "object" && p !== null && (p.action === "read" || p.action === "publish") && typeof p.path === "string",
+  );
+  return { sub: claims.sub, exp: claims.exp, permissions };
 }

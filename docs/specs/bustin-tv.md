@@ -158,7 +158,7 @@ with `source: publisher`; HLS origins unchanged. `relay/README.md`: new `.env` k
 1935/tcp`, `ufw allow in on tailscale0 to any port 9997 proto tcp`, how to check. The test config
 keeps internal auth.
 
-### [ ] 2. Portal: JWT verify and the relay-auth listener
+### [x] 2. Portal: JWT verify and the relay-auth listener
 `src/core/jwt.ts`: `verifyRelayToken(key, token, now)` (ES256, kid, exp, permissions).
 `src/portal/relay-auth.ts`: the listener and its decisions (pure function + thin server).
 `.env.example`, `docker-compose.yml` (port `${RELAY_AUTH_BIND}:8097`), `main.ts` wiring.
