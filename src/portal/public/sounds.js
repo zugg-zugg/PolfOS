@@ -234,6 +234,10 @@ export const kenoHit = (hit = 1) =>
     note(f * 2, 0.01, 0.25, { type: "sine", volume: 0.04, attack: 0.004, bus: casinoBus });
   });
 
+/** Dice: a quick rattle as the roll starts. */
+export const diceRoll = () =>
+  casino(() => [0, 0.05, 0.1, 0.16].forEach((at, i) => note(500 + i * 90, at, 0.04, { type: "square", volume: 0.06, attack: 0.002, bus: casinoBus })));
+
 export const coins = () =>
   casino(() => [1567.98, 2093, 1567.98, 2637].forEach((f, i) => note(f, i * 0.06, 0.18, { type: "square", volume: 0.06, attack: 0.002, bus: casinoBus })));
 

@@ -1,7 +1,7 @@
 # Polfwack Casino
 
 A desktop app on the watch portal (PolfOS): **Polfwack Casino** opens the lobby, and from there
-**Plinkko**, **Mines**, **Keno**, **Blackjack** and **Bayou Big Wheel**. Players are the portal's viewers, so the casino uses their Discord
+**Plinkko**, **Mines**, **Keno**, **Blackjack**, **Bayou Big Wheel** and **Dice**. Players are the portal's viewers, so the casino uses their Discord
 name and picture. Screens: `docs/casino-screens/`. Design references: `docs/casino-previews/`.
 
 ## Pieces
@@ -29,6 +29,9 @@ name and picture. Screens: `docs/casino-screens/`. Design references: `docs/casi
 | `src/portal/bayou-routes.ts` | `/api/casino/bayou`, `/bayou/bet`, `/bayou/free` (GET state, POST spin); `/api/admin/casino/bayou` and `/bayou/settings`. |
 | `src/portal/public/bayou.js`, `bayou.css`, `bayou-admin.js` | The Bayou Big Wheel window (both themes), the lobby's free-spin pop-up ad, its check in the Provably Fair window, and its Control Panel section. |
 | `src/portal/public/img/bayou/` | The owner's pixel art: decks 2 and 3 are the game's backgrounds (they rotate), deck 1 is the lobby tile, and the captain's four poses. |
+| `src/casino/dice.ts` | Dice: the roll, win chance and multiplier maths (pure, so the verifier runs it too), its settings and checks. |
+| `src/portal/dice-routes.ts` | `/api/casino/dice` (limits) and `/dice/bet`; `/api/admin/casino/dice` and `/dice/settings`. |
+| `src/portal/public/dice.js`, `dice.css`, `dice-admin.js` | The Dice window, its look (both themes), and its Control Panel section. |
 
 ## The daily punch card
 
@@ -183,6 +186,57 @@ ledger lines (`bet`, `payout`, `bonus`), 10 bets a second at most, never below z
 full-card bonuses on the profit as their own line, no play between seasons, and bet history and
 lobby stats scoped to the current season like Plinkko.
 
+## Dice
+
+Pick a win chance and Roll Under or Roll Over, then bet. Drag the slider, or type a multiplier or a
+win chance: the other fields follow. The button between them shows the target and swaps the
+direction (the chance stays the same). The casino rolls a number from 0.00 to 99.99. The track is
+green where you win and red where you lose. A marker slides to the roll while the LED counts to it,
+over half a second (admin setting), with a rattle on the Casino channel of the volume mixer.
+**Instant bet** shows it at once. Space bets. **Auto** mode works like Keno's: number of bets, on win
+and on loss (reset, or increase by a percentage), stop on profit, stop on loss.
+
+### The maths
+
+The roll is a whole number from 0 to 9,999, shown in hundredths. Roll Under wins when the roll is
+below the target, so the win chance is the target. Roll Over wins when the roll is above the target,
+so the win chance is 9,999 minus the target. Landing on the target always loses. A chance is counted
+in rolls out of 10,000, so 5,000 is 50.00 %.
+
+Multiplier (basis points) = floor((10,000 − house edge) × 10,000 ÷ chance). Rounding down keeps the
+return at 1 − edge or a little under it (never more than 0.0001 under; tested at 0-10 % edges).
+At 1 %: 50 % pays 1.98×, 98 % pays 1.0102×, 0.01 % pays 9,900×. A win must pay at least 1.01×, so the
+highest chance also depends on the edge: 98 % at 1 %, 89.10 % at the 10 % maximum.
+
+### Fairness
+
+The roll is floor(f × 10,000), where f is the first float of the same
+HMAC-SHA256(serverSeed, `clientSeed:nonce:round`) as every other game. Dice shares the player's
+seeds and nonce. The Provably Fair window's Game picker has Dice: it repeats the roll, decides the
+bet for the target and direction you enter, and compares it with the casino's result. Bet History's
+Verify fills it in.
+
+### Dice settings (Casino tab, Dice section)
+
+| Setting | Default |
+|---|---|
+| Dice is open | on |
+| Win chance | 0.01 % to 98 % (the 1.01× rule can lower the top) |
+| Min bet / max bet | off / off |
+| Max payout per bet, bonuses included | off (the casino-wide cap also applies; the lower one wins) |
+| Auto-bet | allowed, no limit on bets per run |
+| Roll animation | 500 ms |
+| Instant bet | players may use it |
+
+Dice has no edge of its own: it uses the casino-wide house edge (Casino tab, Rules). Settings save
+together (all or nothing), and each change is a `settings.dice<Name>` event and a "dice setting" line
+in the admin history. The section also shows the highest chance and top payout at today's edge, and
+Dice's takings for 24 hours, 7 days, the current season and all time.
+
+Dice settles through the same code as every bet (`Casino.settleBet`): one transaction, the same
+ledger lines, 10 bets a second at most, never below zero, VIP and full-card bonuses on the profit as
+their own line, and no play between seasons.
+
 ## Rules admins can change (Control Panel)
 
 - **Casino tab:** theme; the house edge for every game (default 1 %; there are no per-game edges,
@@ -210,6 +264,9 @@ payout capped it. Keno's `bet.settled` has the same fields with `picks`, `pickCo
 `drawn` (in order), `hits`, `hitCount` instead of rows, path and slot, plus `autoRun` and
 `autoIndex` for auto bets. Every line has `game`. Keno's `bet.rejected` reasons: `disabled`,
 `amount`, `minBet`, `maxBet`, `picks`, `risk`, `auto`, `autoLimit`, `season`, `rate`, `funds`.
+Dice's `bet.settled` has `target`, `direction`, `chance`, `roll`, `won` and `winMultiplierBp` (plus
+`autoRun` and `autoIndex`). Its `bet.rejected` reasons: `disabled`, `amount`, `minBet`, `maxBet`,
+`direction`, `target`, `auto`, `autoLimit`, `season`, `rate`, `funds`.
 A `season.end` line has `winners` (everyone tied on the most chips), `tied`, the first `winner`
 (for old readers) and the top 10 (with shared `place` and `winner` on each).
 

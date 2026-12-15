@@ -1,6 +1,6 @@
 # Spec: Dice
 
-Written by: Claude Code (`/write-spec`) · Built by: Cline (`/step.md dice`) · Status: ready
+Written by: Claude Code (`/write-spec`) · Built by: Cline (`/step.md dice`) · Status: done
 
 ## Context
 Adds Dice to Polfwack Casino. The player picks a win chance and Roll Under or Roll Over, and the
@@ -67,7 +67,7 @@ None.
 One step = one new Cline task. Each step reads at most about 300 lines and changes one or two files.
 Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep for the quoted text.
 
-### [ ] 1. The maths: `src/casino/dice.ts`
+### [x] 1. The maths: `src/casino/dice.ts`
 - **Read:** `src/casino/fair.ts` lines 1–25; `src/casino/keno.ts` lines 1–20
 - **Change:** `src/casino/dice.ts` (new)
 - **Do:** Create the file with exactly this code (the class comes in step 3):
@@ -151,7 +151,7 @@ Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep f
   `tsconfig.json` has `noUnusedLocals`, so the imports the class needs come in step 3, not now.
 - **Done when:** `npm run typecheck` passes.
 
-### [ ] 2. Tests for the maths: `test/dice.test.ts`
+### [x] 2. Tests for the maths: `test/dice.test.ts`
 - **Read:** `src/casino/dice.ts` (all, from step 1); `test/keno.test.ts` lines 1–6 and 95–141
 - **Change:** `test/dice.test.ts` (new)
 - **Do:** Create the file. Imports: `assert` from `node:assert/strict`, `createHmac` from `node:crypto`,
@@ -184,7 +184,7 @@ Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep f
      is within 0.01 of 0.99.
 - **Done when:** `npm run typecheck` passes and `node --test test/dice.test.ts` passes all 6 tests.
 
-### [ ] 3. The game class: settings, checks, the bet
+### [x] 3. The game class: settings, checks, the bet
 - **Read:** `src/casino/dice.ts` (all); `src/casino/keno.ts` lines 180–359
 - **Change:** `src/casino/dice.ts` (edit)
 - **Do:** Add `import { randomUUID } from "node:crypto";` and `import { type Casino, CasinoError } from "./casino.ts";`
@@ -219,7 +219,7 @@ Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep f
       `log: { target, direction, chance: r.chance, roll: r.roll, won: r.won, winMultiplierBp: r.winMultiplierBp, ...(input.auto ? { autoRun: input.auto.run, autoIndex: input.auto.index } : {}) }`.
 - **Done when:** `npm run typecheck` passes and `node --test test/dice.test.ts` still passes.
 
-### [ ] 4. Tests for the game class, part 1: verify, books, logging
+### [x] 4. Tests for the game class, part 1: verify, books, logging
 - **Read:** `test/keno.test.ts` lines 1–33 and 143–238; `src/casino/dice.ts` from `export const DICE_SETTINGS` to the end
 - **Change:** `test/dice.test.ts` (edit)
 - **Do:** Add the imports Keno's test has on lines 4–6 and 21–22 (`pino`, `Casino`, `CasinoError`, `hashSeed`,
@@ -240,7 +240,7 @@ Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep f
      and `[d.game, d.target, d.direction] = ["dice", 5000, "over"]`.
 - **Done when:** `node --test test/dice.test.ts` passes all 9 tests and `npm run typecheck` passes.
 
-### [ ] 5. Tests for the game class, part 2: settings, the 1.01× floor, bonuses, seasons
+### [x] 5. Tests for the game class, part 2: settings, the 1.01× floor, bonuses, seasons
 - **Read:** `test/keno.test.ts` lines 240–356; `test/dice.test.ts` lines 1–40
 - **Change:** `test/dice.test.ts` (edit)
 - **Do:** Add four tests, adapted from Keno's:
@@ -261,7 +261,7 @@ Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep f
   4. `"no Dice between seasons, and more than 10 bets a second are refused"` (Keno 341–356) with `{ amount: 1, target: 5000, direction: "under" }`.
 - **Done when:** `node --test test/dice.test.ts` passes all 13 tests, and `npm test` and `npm run typecheck` pass.
 
-### [ ] 6. Routes: `src/portal/dice-routes.ts`, wired into `casino-routes.ts`
+### [x] 6. Routes: `src/portal/dice-routes.ts`, wired into `casino-routes.ts`
 - **Read:** `src/portal/keno-routes.ts` lines 1–77; `src/portal/casino-routes.ts` lines 1–8 and 175–181
 - **Change:** `src/portal/dice-routes.ts` (new), `src/portal/casino-routes.ts` (edit)
 - **Do:** Copy `keno-routes.ts` as `diceRoutes(o: { casino: Casino; dice?: Dice; store: Store; now: () => number })`, with:
@@ -277,7 +277,7 @@ Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep f
   - In `casino-routes.ts`: `import { diceRoutes } from "./dice-routes.ts";` next to the Keno import, and `...diceRoutes(o),` after `...kenoRoutes(o),`.
 - **Done when:** `npm run typecheck` and `npm test` pass.
 
-### [ ] 7. Route test: `test/portal.test.ts`
+### [x] 7. Route test: `test/portal.test.ts`
 - **Read:** `test/portal.test.ts` lines 730–772
 - **Change:** `test/portal.test.ts` (edit)
 - **Do:** Add a test at the end, `"Dice on the portal: bets settle on the server, and its settings are admin-only and audited"`,
@@ -294,7 +294,7 @@ Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep f
     with reason `disabled`, and `settings.diceMaxBet` by the admin.
 - **Done when:** `npm test` passes, including the new test.
 
-### [ ] 8. The window, part 1: layout and controls in `src/portal/public/dice.js`
+### [x] 8. The window, part 1: layout and controls in `src/portal/public/dice.js`
 - **Read:** `src/portal/public/keno.js` lines 1–148 and 247–300
 - **Change:** `src/portal/public/dice.js` (new)
 - **Do:** Create the file. Same header style, imports and helpers as Keno lines 1–22 (`num`, `pctBp`, `exact`), plus:
@@ -402,7 +402,7 @@ Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep f
     Leave the bet button without a click handler: step 9 adds it.
 - **Done when:** `node --check src/portal/public/dice.js` passes and `npm run typecheck` passes.
 
-### [ ] 9. The window, part 2: rolling, betting, auto-bet
+### [x] 9. The window, part 2: rolling, betting, auto-bet
 - **Read:** `src/portal/public/keno.js` lines 302–451; `src/portal/public/dice.js` (all, from step 8)
 - **Change:** `src/portal/public/dice.js` (edit)
 - **Do:** Add, before the `shared.dice = ...` line:
@@ -452,7 +452,7 @@ Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep f
   - Space bets: Keno lines 445–451.
 - **Done when:** `node --check src/portal/public/dice.js` passes.
 
-### [ ] 10. The look: `dice.css` and `index.html`
+### [x] 10. The look: `dice.css` and `index.html`
 - **Read:** `src/portal/public/keno.css` lines 1–81; `src/portal/public/index.html` lines 1–16
 - **Change:** `src/portal/public/dice.css` (new), `src/portal/public/index.html` (edit)
 - **Do:** Add `<link rel="stylesheet" href="/dice.css">` after the `keno.css` line in `index.html`. Create `dice.css`:
@@ -504,7 +504,7 @@ Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep f
     ```
 - **Done when:** `npm run typecheck` passes and `index.html` links `/dice.css` once.
 
-### [ ] 11. The roll sound and the window entry: `sounds.js` and `app.js`
+### [x] 11. The roll sound and the window entry: `sounds.js` and `app.js`
 - **Read:** `src/portal/public/sounds.js` lines 205–235; `src/portal/public/app.js` lines 14–20 and 286–296
 - **Change:** `src/portal/public/sounds.js` (edit), `src/portal/public/app.js` (edit)
 - **Do:**
@@ -527,7 +527,7 @@ Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep f
     ```
 - **Done when:** `node --check` passes on both files.
 
-### [ ] 12. The lobby, Help and Bet History: `casino.js`
+### [x] 12. The lobby, Help and Bet History: `casino.js`
 - **Read:** `src/portal/public/casino.js` lines 1–60, 165–175, 478–490, 1007–1066
 - **Change:** `src/portal/public/casino.js` (edit)
 - **Do:**
@@ -563,7 +563,7 @@ Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep f
     ```
 - **Done when:** `node --check src/portal/public/casino.js` passes.
 
-### [ ] 13. The Provably Fair window: `casino.js`
+### [x] 13. The Provably Fair window: `casino.js`
 - **Read:** `src/portal/public/casino.js` lines 800–1004
 - **Change:** `src/portal/public/casino.js` (edit)
 - **Do:**
@@ -597,7 +597,7 @@ Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep f
     `v.diceTarget.value = (b.detail.target / 100).toFixed(2); v.diceDir.value = b.detail.direction;`.
 - **Done when:** `node --check src/portal/public/casino.js` passes.
 
-### [ ] 14. The Control Panel: `dice-admin.js` and `admin.js`
+### [x] 14. The Control Panel: `dice-admin.js` and `admin.js`
 - **Read:** `src/portal/public/keno-admin.js` lines 1–74; `src/portal/public/admin.js` lines 1–10, 248–250 and 296–301
 - **Change:** `src/portal/public/dice-admin.js` (new), `src/portal/public/admin.js` (edit)
 - **Do:**
@@ -617,7 +617,7 @@ Line numbers are from `main` at commit `836a48c`. If a range looks wrong, Grep f
     "Plinkko, Mines, Keno and Dice all rescale" and "Mines, Keno and Dice can set a lower one of their own".
 - **Done when:** `node --check` passes on both files and `npm test` passes.
 
-### [ ] 15. Docs: `docs/casino.md` and `AGENTS.md`
+### [x] 15. Docs: `docs/casino.md` and `AGENTS.md`
 - **Read:** `docs/casino.md` lines 1–24 and 118–215; `AGENTS.md` lines 15–25 and 78–92
 - **Change:** `docs/casino.md` (edit), `AGENTS.md` (edit)
 - **Do:**
