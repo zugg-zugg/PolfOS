@@ -180,7 +180,7 @@ Create and edit channels, keys, overlay keys, the relay-auth publish check, the 
 `donate()` and `subscribe()` in one casino transaction with the cut, limit, season and self checks.
 Tests: books balance, limit across both, season end ends subs, refusals logged.
 
-### [ ] 6. Chat: `src/bustin/chat.ts`
+### [x] 6. Chat: `src/bustin/chat.ts`
 SSE per channel, send, rate, slow, sub-only, timeouts, bans, mods, delete, emotes in messages,
 splat and sub and live events on the same stream, 180-day prune. Tests.
 

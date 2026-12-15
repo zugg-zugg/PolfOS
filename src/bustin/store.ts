@@ -40,7 +40,36 @@ export interface Broadcast {
   bytesReceived: number;
 }
 
+/** A chat line: someone's message, a Bustin On, a sub, or the site's notice. */
+export type ChatKind = "message" | "donation" | "sub" | "notice";
+
+export interface ChatRow {
+  id: number;
+  channel: string;
+  userId: string | null;
+  name: string;
+  kind: ChatKind;
+  body: string;
+  amount: number | null;
+  at: number;
+  deletedAt: number | null;
+  deletedBy: string | null;
+}
+
 type Row = Record<string, unknown>;
+
+const chatOf = (r: Row): ChatRow => ({
+  id: r.id as number,
+  channel: r.channel as string,
+  userId: (r.user_id as string | null) ?? null,
+  name: r.name as string,
+  kind: r.kind as ChatKind,
+  body: r.body as string,
+  amount: (r.amount as number | null) ?? null,
+  at: r.at as number,
+  deletedAt: (r.deleted_at as number | null) ?? null,
+  deletedBy: (r.deleted_by as string | null) ?? null,
+});
 
 const channelOf = (r: Row): Channel => ({
   userId: r.user_id as string,
@@ -246,6 +275,117 @@ export class BustinStore {
     const d = this.#all<{ n: number; s: number }>("SELECT count(*) AS n, coalesce(sum(net), 0) AS s FROM bustin_donations WHERE channel = ? AND season_id = ?", channel, seasonId)[0]!;
     const s = this.#all<{ n: number; s: number }>("SELECT count(*) AS n, coalesce(sum(net), 0) AS s FROM bustin_subs WHERE channel = ? AND season_id = ?", channel, seasonId)[0]!;
     return { donations: d.n, donated: d.s, subs: s.n, subbed: s.s };
+  }
+
+  // ---- chat ----
+
+  addChat(m: { channel: string; userId: string | null; name: string; kind: ChatKind; body: string; amount?: number | null }, at: number): ChatRow {
+    const id = Number(this.#run(
+      "INSERT INTO bustin_chat (channel, user_id, name, kind, body, amount, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      m.channel, m.userId, m.name, m.kind, m.body, m.amount ?? null, at,
+    ).lastInsertRowid);
+    return this.chatMessage(id)!;
+  }
+
+  chatMessage(id: number): ChatRow | undefined {
+    const r = this.#all("SELECT * FROM bustin_chat WHERE id = ?", id)[0];
+    return r && chatOf(r);
+  }
+
+  /** The newest messages still shown, oldest first. */
+  chatRecent(channel: string, limit: number, before?: number): ChatRow[] {
+    return this.#all("SELECT * FROM bustin_chat WHERE channel = ? AND deleted_at IS NULL AND id < ? ORDER BY id DESC LIMIT ?", channel, before ?? Number.MAX_SAFE_INTEGER, limit)
+      .map(chatOf)
+      .reverse();
+  }
+
+  deleteChat(id: number, by: string, at: number): boolean {
+    return this.#run("UPDATE bustin_chat SET deleted_at = ?, deleted_by = ? WHERE id = ? AND deleted_at IS NULL", at, by, id).changes > 0;
+  }
+
+  lastChatAt(channel: string, userId: string): number | null {
+    return this.#all<{ at: number }>("SELECT max(at) AS at FROM bustin_chat WHERE channel = ? AND user_id = ? AND kind = 'message'", channel, userId)[0]?.at ?? null;
+  }
+
+  pruneChat(before: number): number {
+    return this.#run("DELETE FROM bustin_chat WHERE at < ?", before).changes;
+  }
+
+  /** The chat log for admins: deleted messages included, newest first. */
+  searchChat(o: { channel: string; userId?: string; text?: string; from?: number; to?: number; before?: number; limit: number }): ChatRow[] {
+    const where = ["channel = ?"];
+    const args: unknown[] = [o.channel];
+    if (o.userId) (where.push("user_id = ?"), args.push(o.userId));
+    if (o.text) (where.push("body LIKE ? ESCAPE '\\'"), args.push(`%${o.text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`));
+    if (o.from !== undefined) (where.push("at >= ?"), args.push(o.from));
+    if (o.to !== undefined) (where.push("at < ?"), args.push(o.to));
+    if (o.before !== undefined) (where.push("id < ?"), args.push(o.before));
+    return this.#all(`SELECT * FROM bustin_chat WHERE ${where.join(" AND ")} ORDER BY id DESC LIMIT ?`, ...args, o.limit).map(chatOf);
+  }
+
+  // ---- mods and bans ----
+
+  isMod(channel: string, userId: string): boolean {
+    return this.#all("SELECT 1 FROM bustin_mods WHERE channel = ? AND user_id = ?", channel, userId).length > 0;
+  }
+
+  mods(channel: string): { userId: string; name: string }[] {
+    return this.#all<{ user_id: string; name: string | null }>(
+      "SELECT m.user_id, p.name FROM bustin_mods m LEFT JOIN players p ON p.user_id = m.user_id WHERE m.channel = ? ORDER BY m.at",
+      channel,
+    ).map((r) => ({ userId: r.user_id, name: r.name ?? r.user_id }));
+  }
+
+  addMod(channel: string, userId: string, by: string, at: number): boolean {
+    return this.#run("INSERT OR IGNORE INTO bustin_mods (channel, user_id, added_by, at) VALUES (?, ?, ?, ?)", channel, userId, by, at).changes > 0;
+  }
+
+  removeMod(channel: string, userId: string): boolean {
+    return this.#run("DELETE FROM bustin_mods WHERE channel = ? AND user_id = ?", channel, userId).changes > 0;
+  }
+
+  /** A ban (until null) or a timeout (until a time). */
+  ban(channel: string, userId: string, until: number | null, by: string, at: number): void {
+    this.#run(
+      `INSERT INTO bustin_bans (channel, user_id, until, by, at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (channel, user_id) DO UPDATE SET until = excluded.until, by = excluded.by, at = excluded.at`,
+      channel, userId, until, by, at,
+    );
+  }
+
+  unban(channel: string, userId: string): boolean {
+    return this.#run("DELETE FROM bustin_bans WHERE channel = ? AND user_id = ?", channel, userId).changes > 0;
+  }
+
+  /** The ban or timeout in force, if any. */
+  banOf(channel: string, userId: string, now: number): { until: number | null } | undefined {
+    const r = this.#all<{ until: number | null }>("SELECT until FROM bustin_bans WHERE channel = ? AND user_id = ?", channel, userId)[0];
+    if (!r || (r.until !== null && r.until <= now)) return undefined;
+    return { until: r.until };
+  }
+
+  bans(channel: string, now: number): { userId: string; name: string; until: number | null }[] {
+    return this.#all<{ user_id: string; name: string | null; until: number | null }>(
+      `SELECT b.user_id, p.name, b.until FROM bustin_bans b LEFT JOIN players p ON p.user_id = b.user_id
+       WHERE b.channel = ? AND (b.until IS NULL OR b.until > ?) ORDER BY b.at DESC`,
+      channel, now,
+    ).map((r) => ({ userId: r.user_id, name: r.name ?? r.user_id, until: r.until }));
+  }
+
+  /** A channel's moderation history, from the event log, newest first. */
+  modLog(channelName: string, limit: number): CasinoEvent[] {
+    return this.#all(
+      `SELECT * FROM events WHERE type IN ('bustin.chat.delete', 'bustin.chat.timeout', 'bustin.chat.ban', 'bustin.chat.unban',
+         'bustin.chat.slow', 'bustin.chat.subonly', 'bustin.chat.mod.add', 'bustin.chat.mod.remove')
+       AND json_extract(data, '$.channel') = ? ORDER BY id DESC LIMIT ?`,
+      channelName, limit,
+    ).map((r) => ({
+      id: r.id as number,
+      at: r.at as number,
+      type: r.type as string,
+      userId: (r.user_id as string | null) ?? null,
+      data: JSON.parse(r.data as string) as Record<string, unknown>,
+    }));
   }
 
   // ---- names, from the casino's players ----
