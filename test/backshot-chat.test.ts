@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pino } from "pino";
-import { BackshotChat, CHAT_MAX, CHAT_PAGE, KEEP_CHAT_MS } from "../src/casino/backshot-chat.ts";
+import { BackshotChat, CHAT_AFTER_MATCH_SECONDS, CHAT_MAX, CHAT_PAGE, KEEP_CHAT_MS } from "../src/casino/backshot-chat.ts";
 import { BackshotGame, type TableEvent } from "../src/casino/backshot-game.ts";
 import { BackshotStats } from "../src/casino/backshot-stats.ts";
 import { Casino, CasinoError } from "../src/casino/casino.ts";
@@ -39,13 +39,22 @@ test("players and spectators share one chat; lines go out on the match's stream 
   assert.deepEqual(s.kinds(), ["backshot.chat", "backshot.chat"]);
 });
 
-test("chat is open while the table is open or the match is on, and closes when it ends", () => {
+test("chat is open while the table is open or the match is on, and for 2 minutes after it ends", () => {
   const s = setup();
   s.chat.say(who("a"), s.table.id, "anyone?");
   s.game.join("b", s.table.id);
   s.game.concede("b", s.table.id);
-  assert.throws(() => s.chat.say(who("a"), s.table.id, "gg"), status(409));
-  assert.equal(s.chat.history(s.table.id).length, 1, "the history can still be read");
+  s.chat.say(who("a"), s.table.id, "gg");
+  s.now.t += CHAT_AFTER_MATCH_SECONDS * 1000 - 1;
+  s.chat.say(who("c"), s.table.id, "good game, both"); // spectators too
+  s.now.t += 1;
+  assert.throws(() => s.chat.say(who("b"), s.table.id, "gg"), status(409));
+  assert.equal(s.chat.history(s.table.id).length, 3, "the history can still be read");
+
+  // A table closed before anyone joined has no "gg" window.
+  const t = s.game.open("c", { wager: "winner", amount: 0 });
+  s.game.cancel("c", t.id);
+  assert.throws(() => s.chat.say(who("c"), t.id, "oh well"), status(409));
   assert.throws(() => s.chat.history("00000000-0000-4000-8000-000000000000"), status(404));
 });
 

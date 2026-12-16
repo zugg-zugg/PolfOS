@@ -6,12 +6,15 @@ import type { CasinoStore } from "./store.ts";
 /**
  * Backshot Billiards table chat: one chat per match, shared by both players and
  * everyone watching (the owner's choice), open while the table is open or the
- * match is on. Lines go out on the match's stream. Admins can delete a line or
+ * match is on, and for a short "gg" window after a match that was played ends.
+ * Lines go out on the match's stream. Admins can delete a line or
  * time someone out of every table's chat. Every line and action is in the
  * casino's event log, and chat is kept 7 days.
  */
 
 export const CHAT_MAX = 300;
+/** How long a played match's chat stays open after it ends, for a "gg". */
+export const CHAT_AFTER_MATCH_SECONDS = 120;
 export const CHAT_PAGE = 50;
 export const KEEP_CHAT_MS = 7 * 24 * 3600_000;
 /** The timeouts an admin can pick from, in seconds; 0 lifts one. */
@@ -61,7 +64,7 @@ export class BackshotChat {
 
   /** The latest lines at a table, oldest first. Deleted lines are left out. */
   history(matchId: string): ChatLine[] {
-    this.#status(matchId);
+    this.#match(matchId);
     const rows = this.#store.db
       .prepare("SELECT * FROM backshot_chat WHERE match_id = ? AND deleted_by IS NULL ORDER BY id DESC LIMIT ?")
       .all(matchId, CHAT_PAGE) as ChatRow[];
@@ -78,8 +81,7 @@ export class BackshotChat {
     const body = text.replace(/\s+/g, " ").trim();
     const t = this.#now();
     try {
-      const status = this.#status(matchId);
-      if (status !== "open" && status !== "playing") throw new Refused(409, "closed", "This table's chat closed when the match ended.");
+      if (!this.#open(this.#match(matchId), t)) throw new Refused(409, "closed", "This table's chat has closed.");
       if (body === "") throw new Refused(400, "length", "Type a message first.");
       if (body.length > CHAT_MAX) throw new Refused(400, "length", `Messages can be up to ${CHAT_MAX} characters.`);
       const until = who.admin ? null : this.timedOutUntil(who.userId);
@@ -128,10 +130,17 @@ export class BackshotChat {
     return { userId, until };
   }
 
-  #status(matchId: string): string {
-    const r = this.#store.db.prepare("SELECT status FROM backshot_matches WHERE id = ?").get(matchId) as { status: string } | undefined;
+  #match(matchId: string): { status: string; ended_at: number | null } {
+    const r = this.#store.db.prepare("SELECT status, ended_at FROM backshot_matches WHERE id = ?").get(matchId) as { status: string; ended_at: number | null } | undefined;
     if (!r) throw new CasinoError(404, "No such table.");
-    return r.status;
+    return r;
+  }
+
+  /** Open while the table waits or the match is on, and for the "gg" window after a match that was played. */
+  #open(m: { status: string; ended_at: number | null }, t: number): boolean {
+    if (m.status === "open" || m.status === "playing") return true;
+    const played = m.status === "done" || m.status === "void";
+    return played && m.ended_at !== null && t < m.ended_at + CHAT_AFTER_MATCH_SECONDS * 1000;
   }
 
   #tooMany(userId: string, t: number): boolean {
