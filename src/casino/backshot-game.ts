@@ -40,7 +40,7 @@ import { type CasinoStore, InsufficientFunds } from "./store.ts";
 export type Wager = "winner" | "ball";
 export type MatchStatus = "open" | "playing" | "done" | "cancelled" | "void";
 /** Why a match ended, past the rack's own reasons. */
-export type MatchEnd = EndReason | "concede" | "away" | "both-away" | "admin" | "season-end" | "cancelled";
+export type MatchEnd = EndReason | "concede" | "away" | "both-away" | "admin" | "season-end" | "cancelled" | "expired";
 
 export const BACKSHOT_SETTINGS = {
   /** 1 = players can open and join tables, 0 = closed (matches already on play out). */
@@ -50,6 +50,11 @@ export const BACKSHOT_SETTINGS = {
    * over 24 hours reach this many chips, it goes in the admin history. 0 = off.
    */
   backshotFlagChips: { default: 10_000, min: 0, max: 1e12 },
+  /**
+   * XP for a chip match that ends with a winner, as basis points of the chips each
+   * player put up: 25 = 0.25 %. Friendly 0-chip matches and draws earn none.
+   */
+  backshotXpBp: { default: 25, min: 0, max: 10_000 },
 } as const;
 export type BackshotSetting = keyof typeof BACKSHOT_SETTINGS;
 export type BackshotSettings = Record<BackshotSetting, number>;
@@ -59,6 +64,12 @@ export const BALL_HOLD = 8;
 const DAY_MS = 24 * 3600_000;
 const CLOCK_MS = SHOT_CLOCK_SECONDS * 1000;
 const AWAY_MS = DISCONNECT_FORFEIT_SECONDS * 1000;
+/** A table nobody joins closes by itself after this long, and its stake goes back. */
+export const OPEN_TABLE_MINUTES = 30;
+const OPEN_TABLE_MS = OPEN_TABLE_MINUTES * 60_000;
+
+/** XP for putting up `hold` chips, rounded down. */
+export const xpFor = (hold: number, xpBp: number): number => Math.floor((hold * xpBp) / 10_000);
 
 export type PlayerRef = { userId: string; name: string | null };
 
@@ -256,6 +267,8 @@ export class BackshotGame {
       seeds: this.#casino.seeds(userId),
       shotClockSeconds: SHOT_CLOCK_SECONDS,
       forfeitSeconds: DISCONNECT_FORFEIT_SECONDS,
+      openTableMinutes: OPEN_TABLE_MINUTES,
+      xpBp: this.setting("backshotXpBp"),
       ballHold: BALL_HOLD,
       tables: this.tables(userId),
       match: mine ? this.#view(mine, userId) : null,
@@ -446,13 +459,16 @@ export class BackshotGame {
   }
 
   /**
-   * Runs the clocks: a shot clock that ran out is a foul, a player away too long
-   * forfeits, and both away too long is a draw. Called every second, and before
-   * every action.
+   * Runs the clocks: a table nobody joined in time closes, a shot clock that ran
+   * out is a foul, a player away too long forfeits, and both away too long is a
+   * draw. Called every second, and before every action.
    */
   tick(): void {
     this.#casino.tick();
     const t = this.#now();
+    for (const r of this.#rows("WHERE status = 'open' AND created_at <= ?", t - OPEN_TABLE_MS)) {
+      this.#end(r, null, "expired", t, { rated: false });
+    }
     const due = this.#rows(
       "WHERE status = 'playing' AND (deadline <= ? OR away_a <= ? OR away_b <= ?)",
       t,
@@ -578,6 +594,12 @@ export class BackshotGame {
         if (reason === "early-eight" && winner !== null) early[other(winner)] = 1;
         this.#stats.recordMatch({ matchId: cur.id, players: [cur.player_a, cur.player_b!], winner: winnerId, earlyEights: early, tournamentId: cur.tournament_id });
         if (winnerId && cur.amount > 0) {
+          // XP on the chips each player put up; a draw hands every chip back, so it earns none.
+          const xpBp = this.setting("backshotXpBp");
+          const xp: [number, number] = [xpFor(cur.hold_a, xpBp), xpFor(cur.hold_b, xpBp)];
+          this.#store.addXp(cur.player_a, xp[0]);
+          this.#store.addXp(cur.player_b!, xp[1]);
+          if (xp[0] + xp[1] > 0) this.#event("xp", winnerId, { matchId: cur.id, players: [cur.player_a, cur.player_b], xp, xpBp });
           const loserId = winnerId === cur.player_a ? cur.player_b! : cur.player_a;
           const flag = this.#flagCheck(cur.id, winnerId, loserId, t);
           if (flag) flags.push(flag);

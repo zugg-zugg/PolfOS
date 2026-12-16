@@ -784,6 +784,12 @@ export class CasinoStore {
     return withPlaces(all).slice(0, limit);
   }
 
+  /** Adds XP to a player (Backshot Billiards pays some for chip matches). Call inside tx(). */
+  addXp(userId: string, xp: number): void {
+    if (!Number.isSafeInteger(xp) || xp < 0) throw new RangeError("xp must be a whole number, 0 or more");
+    if (xp > 0) this.#run("UPDATE players SET xp = xp + ? WHERE user_id = ?", xp, userId);
+  }
+
   /** The new season's reset for everything but XP: punch cards, full-card bonuses and daily free spins. Call inside tx(). */
   resetPlayers(seasonId: number): void {
     this.#run("UPDATE players SET streak = 0, punch_at = NULL, bonus_until = NULL, free_spin_at = NULL, season_id = ?", seasonId);

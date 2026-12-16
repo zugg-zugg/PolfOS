@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pino } from "pino";
-import { BALL_HOLD, BackshotGame, type DumpFlag, type TableEvent, firstBreaker, holdFor, payouts, rackFloats } from "../src/casino/backshot-game.ts";
+import { BALL_HOLD, BackshotGame, type DumpFlag, type TableEvent, firstBreaker, holdFor, payouts, rackFloats, xpFor } from "../src/casino/backshot-game.ts";
 import { type BallSpot, HEAD_STRING_X, POCKETS, type Shot, rack } from "../src/casino/backshot-physics.ts";
 import type { RackState } from "../src/casino/backshot-rules.ts";
 import { BackshotStats } from "../src/casino/backshot-stats.ts";
@@ -336,3 +336,47 @@ test("possible chip dumping is flagged once, when one player's winnings from ano
   assert.equal(s.flags.length, 1, "0 turns it off");
   s.books();
 });
+
+// ================================================================ XP and old tables
+
+const xpOf = (s: ReturnType<typeof setup>, id: string) => (s.store.db.prepare("SELECT xp FROM players WHERE user_id = ?").get(id) as { xp: number }).xp;
+
+test("a chip match with a winner gives both players 0.25 % of their stake as XP; friendlies and draws give none", () => {
+  const s = setup();
+  const before = [xpOf(s, "a"), xpOf(s, "b")];
+  const win = (wager: "winner" | "ball", amount: number) => {
+    const m = started(s, wager, amount);
+    s.setRack(m.id, onEight(0));
+    s.game.shoot("a", m.id, POT, 5);
+  };
+  win("winner", 2000);
+  assert.deepEqual([xpOf(s, "a") - before[0]!, xpOf(s, "b") - before[1]!], [5, 5], "0.25 % of 2,000, win or lose");
+  win("ball", 100);
+  assert.deepEqual([xpOf(s, "a") - before[0]!, xpOf(s, "b") - before[1]!], [7, 7], "per ball: 0.25 % of the 800 put up");
+  win("winner", 0);
+  assert.equal(xpOf(s, "a") - before[0]!, 7, "friendly: none");
+  const draw = started(s, "winner", 4000);
+  s.game.adminVoid(ADMIN, draw.id);
+  assert.equal(xpOf(s, "a") - before[0]!, 7, "draw: none");
+  s.game.setSettings(ADMIN, { backshotXpBp: 0 });
+  win("winner", 4000);
+  assert.equal(xpOf(s, "a") - before[0]!, 7, "0 turns it off");
+  assert.equal(xpFor(399, 25), 0, "rounded down");
+  assert.equal(xpFor(400, 25), 1);
+});
+
+test("a table nobody joins closes after 30 minutes and hands the stake back", () => {
+  const s = setup();
+  const t = s.game.open("a", { wager: "winner", amount: 900 });
+  s.now.t += 29 * 60_000;
+  s.game.tick();
+  assert.equal(s.game.match(t.id, null).status, "open");
+  s.now.t += 60_000;
+  s.game.tick();
+  const closed = s.game.match(t.id, null);
+  assert.deepEqual([closed.status, closed.endReason], ["cancelled", "expired"]);
+  assert.equal(s.casino.balance("a"), START);
+  assert.throws(() => s.game.join("b", t.id), status(409));
+  s.books();
+});
+

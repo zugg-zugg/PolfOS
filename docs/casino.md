@@ -537,5 +537,9 @@ Player-vs-player 8-ball. The house takes nothing and VIP and punch card bonuses 
   - **Chip dumping:** when one player's net winnings from the same opponent over 24 hours reach
     `backshotFlagChips` (default 10,000; 0 = off), a `backshot.flag` event and a "backshot chip dumping
     flag" line go in the admin history, once as it crosses the line.
-  - **Settings** (Control Panel, Casino tab, Backshot Billiards): `backshotEnabled`, `backshotFlagChips`.
-  - **Events:** `backshot.open`, `backshot.join`, `backshot.end`, `backshot.flag`.
+  - **XP:** a chip match that ends with a winner gives each player `backshotXpBp` (default 25 = 0.25 %)
+    of the chips they put up, rounded down. Friendly 0-chip matches and draws give none. No other game
+    gives XP for bets; this was the owner's choice for pool.
+  - **Open tables** nobody joins close after 30 minutes and hand the stake back (end reason `expired`).
+  - **Settings** (Control Panel, Casino tab, Backshot Billiards): `backshotEnabled`, `backshotFlagChips`, `backshotXpBp`.
+  - **Events:** `backshot.open`, `backshot.join`, `backshot.end`, `backshot.flag`, `backshot.xp`.
