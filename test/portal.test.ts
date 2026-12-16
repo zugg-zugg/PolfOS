@@ -14,6 +14,7 @@ import { Casino } from "../src/casino/casino.ts";
 import { CasinoStore } from "../src/casino/store.ts";
 import { BlackjackGame } from "../src/casino/blackjack-game.ts";
 import { MinesGame } from "../src/casino/mines-game.ts";
+import { BackshotChat } from "../src/casino/backshot-chat.ts";
 import { BackshotGame } from "../src/casino/backshot-game.ts";
 import { BackshotStats } from "../src/casino/backshot-stats.ts";
 import { BackshotStreams } from "../src/portal/backshot-routes.ts";
@@ -159,7 +160,10 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[], wit
   if (chat && emotes) chat.setEmotes(emotes.lookup);
   const backshotStats = casinoStore && new BackshotStats({ store: casinoStore, now: () => clock.now });
   const backshotGame = casinoStore && casino && backshotStats && new BackshotGame({ store: casinoStore, casino, stats: backshotStats, log, now: () => clock.now });
-  const backshot = backshotGame && backshotStats ? { game: backshotGame, stats: backshotStats, streams: new BackshotStreams(backshotGame) } : undefined;
+  const backshot =
+    backshotGame && backshotStats && casinoStore
+      ? { game: backshotGame, stats: backshotStats, streams: new BackshotStreams(backshotGame), chat: new BackshotChat({ store: casinoStore, game: backshotGame, log, now: () => clock.now }) }
+      : undefined;
   const server = createPortalServer({
     store,
     discord,
@@ -1113,3 +1117,30 @@ test("Backshot Billiards: tables, a live match stream, presence, the clock, and 
   watcher.close();
 });
 
+test("Backshot table chat: anyone signed in can talk at a table, and only admins moderate, in the admin history", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, base, store } = await start(t, ADMIN, undefined, true);
+  const a = await login(user("400000000000000004"));
+  const c = await login(user("700000000000000007"));
+  const admin = await login(user("600000000000000006", [ROLE, ADMIN]));
+  await call("/api/casino/enter", { method: "POST", cookie: a });
+  const table = (await call("/api/casino/backshot/open", { method: "POST", cookie: a, body: { wager: "winner", amount: 0 } })).json;
+
+  const stream = await events(t, base, a, `/api/casino/backshot/events?id=${table.id}`);
+  const said = await call("/api/casino/backshot/chat", { method: "POST", cookie: c, body: { id: table.id, text: "can I play next?" } });
+  assert.equal(said.status, 200, "a spectator who never entered the casino can still chat");
+  assert.equal((await stream.waitFor("chat"))[0]!.data.line.body, "can I play next?");
+  const got = (await call(`/api/casino/backshot/chat?id=${table.id}`, { cookie: a })).json;
+  assert.deepEqual([got.lines.length, got.moderator, got.timedOutUntil], [1, false, null]);
+  assert.equal((await call(`/api/casino/backshot/chat?id=${table.id}`, { cookie: admin })).json.moderator, true);
+
+  assert.equal((await call("/api/admin/casino/backshot/chat/delete", { method: "POST", cookie: a, body: { messageId: said.json.id } })).status, 403);
+  assert.equal((await call("/api/admin/casino/backshot/chat/delete", { method: "POST", cookie: admin, body: { messageId: said.json.id } })).status, 200);
+  assert.equal((await stream.waitFor("chat-delete"))[0]!.data.id, said.json.id);
+  assert.equal((await call("/api/admin/casino/backshot/chat/timeout", { method: "POST", cookie: admin, body: { userId: "700000000000000007", seconds: 3600 } })).status, 200);
+  const refused = await call("/api/casino/backshot/chat", { method: "POST", cookie: c, body: { id: table.id, text: "hello?" } });
+  assert.equal(refused.status, 403);
+  assert.ok((await call(`/api/casino/backshot/chat?id=${table.id}`, { cookie: c })).json.timedOutUntil > 0);
+  assert.deepEqual(store.adminLog(10).map((x) => x.action).filter((x) => x.startsWith("backshot chat")).sort(), ["backshot chat delete", "backshot chat timeout"]);
+  stream.close();
+});

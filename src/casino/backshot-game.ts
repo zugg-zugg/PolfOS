@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Log } from "../core/log.ts";
+import type { ChatLine } from "./backshot-chat.ts";
 import {
   BALL_RADIUS,
   FRAME_RATE,
@@ -127,7 +128,9 @@ export type MatchView = {
 export type TableEvent =
   | { type: "tables" }
   | { type: "match"; match: MatchView }
-  | { type: "shot"; match: MatchView; seat: Seat; result: Pick<ShotResult, "frames" | "events" | "duration">; outcome: ShotOutcome };
+  | { type: "shot"; match: MatchView; seat: Seat; result: Pick<ShotResult, "frames" | "events" | "duration">; outcome: ShotOutcome }
+  | { type: "chat"; line: ChatLine }
+  | { type: "chat-delete"; id: number };
 
 export type DumpFlag = { matchId: string; winner: string; loser: string; netChips: number; threshold: number };
 
@@ -708,6 +711,11 @@ export class BackshotGame {
   #event(type: string, userId: string | null, data: Record<string, unknown>): void {
     const id = this.#store.addEvent(this.#now(), `backshot.${type}`, userId, data);
     this.#log.info({ component: "backshot", event: type, eventId: id, user: userId, ...data }, `backshot: ${type}`);
+  }
+
+  /** Sends an event to a match's streams, for parts of the table that aren't the game (its chat). */
+  publish(matchId: string, e: TableEvent): void {
+    this.#emit(matchId, e);
   }
 
   /** Tells the streams. A match in an event is seen by nobody (`you` is null): each stream fills in its own seat. */

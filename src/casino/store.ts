@@ -381,6 +381,28 @@ CREATE TABLE backshot_shots (
   PRIMARY KEY (match_id, n)
 );
 `,
+  // 11: Backshot Billiards table chat, kept 7 days (deleted lines too, for the record),
+  // and chat timeouts, which cover every table's chat.
+  `
+CREATE TABLE backshot_chat (
+  id INTEGER PRIMARY KEY,
+  match_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  body TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  deleted_by TEXT,
+  deleted_at INTEGER
+);
+CREATE INDEX backshot_chat_match ON backshot_chat (match_id, id);
+CREATE INDEX backshot_chat_at ON backshot_chat (at);
+CREATE TABLE backshot_chat_timeouts (
+  user_id TEXT PRIMARY KEY,
+  until INTEGER NOT NULL,
+  by TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+`,
 ];
 
 export interface Player {

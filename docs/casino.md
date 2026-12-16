@@ -554,3 +554,12 @@ Player-vs-player 8-ball. The house takes nothing and VIP and punch card bonuses 
     Check fairness button fills it in; it rebuilds the rack and the breaker and checks the seed's hash.
   - **Control Panel** (`backshot-admin.js`): the three settings, plus every open table and live match with
     a Call off button (draw, chips back, in the admin history).
+- **Table chat** (`src/casino/backshot-chat.ts`, migration 11, browser side `backshot-chat.js`): one chat per
+  match, shared by both players and everyone watching. It's open while the table is open or the match is
+  on, and closes when the match ends. Up to 300 characters a line and 20 lines per 20 seconds. Lines go out
+  on the match's stream (`chat` and `chat-delete` events), and the history (latest 50) is fetched again
+  whenever the stream reconnects. Chat is kept **7 days**, deleted lines included.
+  - **Moderation (admins only):** delete a line, or time a player out of every table's chat for 1 minute,
+    10 minutes, 1 hour or 1 day (or lift it). Both go in the admin history. Admins aren't held by timeouts.
+  - **Events:** `backshot.chat` (with the text), `backshot.chat.rejected`, `backshot.chat.delete`,
+    `backshot.chat.timeout`.

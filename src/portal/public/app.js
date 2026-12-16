@@ -340,7 +340,7 @@ const APPS = {
     title: "Backshot Billiards — Polfwack Casino",
     icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
     casino: true,
-    size: [900, 800],
+    size: [900, 880],
     pad: false,
     create: () => createBackshot({ os, onSignedOut: () => signedOut() }),
   },
