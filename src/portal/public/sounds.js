@@ -241,6 +241,24 @@ export const diceRoll = () =>
 export const coins = () =>
   casino(() => [1567.98, 2093, 1567.98, 2637].forEach((f, i) => note(f, i * 0.06, 0.18, { type: "square", volume: 0.06, attack: 0.002, bus: casinoBus })));
 
+// ---- Backshot Billiards (casino channel) ----
+
+/** Two balls meeting: a short, hard click. */
+export const poolHit = () =>
+  casino(() => note(2200 + Math.random() * 300, 0, 0.03, { type: "square", volume: 0.07, attack: 0.001, bus: casinoBus }));
+
+/** A ball off a cushion: a soft, low thud. */
+export const poolCushion = () =>
+  casino(() => note(150 + Math.random() * 30, 0, 0.08, { type: "sine", volume: 0.12, attack: 0.003, bus: casinoBus }));
+
+/** A ball dropping: a hollow knock and a quick roll down. */
+export const poolPocket = () =>
+  casino(() => {
+    note(330, 0, 0.09, { type: "triangle", volume: 0.14, attack: 0.002, bus: casinoBus });
+    note(220, 0.07, 0.12, { type: "triangle", volume: 0.1, attack: 0.002, bus: casinoBus });
+    note(165, 0.15, 0.14, { type: "triangle", volume: 0.07, attack: 0.002, bus: casinoBus });
+  });
+
 // ---- Mines (casino channel) ----
 
 /** A safe tile: a bright chime that climbs a step with each one. */

@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { BACKSHOT_SETTINGS, type BackshotGame, type TableEvent } from "../casino/backshot-game.ts";
+import { BACKSHOT_SETTINGS, type BackshotGame, type MatchView, type TableEvent } from "../casino/backshot-game.ts";
+import type { Seat } from "../casino/backshot-rules.ts";
 import type { BackshotStats } from "../casino/backshot-stats.ts";
 import { CasinoError } from "../casino/casino.ts";
 import type { Store } from "../core/store.ts";
@@ -90,12 +91,26 @@ export class BackshotStreams {
   }
 
   #send(matchId: string | null, e: TableEvent): void {
-    const chunk = `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`;
+    const chunks = new Map<number | null, string>();
     for (const s of this.#streams) {
       // Lobby streams hear about the table list; match streams hear about their match.
-      if (s.matchId === matchId) s.res.write(chunk);
+      if (s.matchId !== matchId) continue;
+      // The game sends the match as nobody sees it; each player gets theirs with their own seat.
+      const seat = "match" in e ? seatOf(e.match, s.userId) : null;
+      let chunk = chunks.get(seat);
+      if (chunk === undefined) {
+        const event = "match" in e && seat !== null ? { ...e, match: { ...e.match, you: seat } } : e;
+        chunk = `event: ${e.type}\ndata: ${JSON.stringify(event)}\n\n`;
+        chunks.set(seat, chunk);
+      }
+      s.res.write(chunk);
     }
   }
+}
+
+function seatOf(m: MatchView, userId: string): Seat | null {
+  if (m.players[0]?.userId === userId) return 0;
+  return m.players[1]?.userId === userId ? 1 : null;
 }
 
 function wrap(fn: PortalHandler): PortalHandler {

@@ -1067,6 +1067,9 @@ test("Backshot Billiards: tables, a live match stream, presence, the clock, and 
   assert.equal(joined.json.status, "playing");
   const seen = await stream.waitFor("match", 2);
   assert.equal(seen.at(-1)!.data.match.status, "playing");
+  assert.equal(seen.at(-1)!.data.match.you, 0, "b joined, but a's stream shows a's own seat");
+  const watcher = await events(t, base, admin, `/api/casino/backshot/events?id=${table.id}`);
+  assert.equal((await watcher.waitFor("match"))[0]!.data.match.you, null);
 
   // b has no stream open, so b is away; a is here.
   backshot!.game.present("500000000000000005", false);
@@ -1081,6 +1084,8 @@ test("Backshot Billiards: tables, a live match stream, presence, the clock, and 
   const shot = (await call("/api/casino/backshot/shoot", { method: "POST", cookie: shooter, body: { id: table.id, angle: 0, power: 1, spinX: 0, spinY: 0 } })).json;
   assert.ok(shot.result.frames.length > 0);
   assert.ok((await stream.waitFor("shot"))[0]!.data.result.frames.length > 0, "the stream gets the frames");
+  assert.equal((await stream.waitFor("shot"))[0]!.data.match.you, 0);
+  assert.equal((await watcher.waitFor("shot"))[0]!.data.match.you, null, "a spectator has no seat");
   assert.deepEqual((await call(`/api/casino/backshot/match/log?id=${table.id}`, { cookie: b })).json.map((l: { kind: string }) => l.kind), ["place", "shot"]);
 
   // b stays away for 3 minutes and forfeits.
@@ -1105,5 +1110,6 @@ test("Backshot Billiards: tables, a live match stream, presence, the clock, and 
   assert.equal(voided.json.status, "cancelled");
   assert.deepEqual(store.adminLog(10).map((x) => x.action).filter((x) => x.startsWith("backshot")).sort(), ["backshot setting", "backshot void match"]);
   stream.close();
+  watcher.close();
 });
 

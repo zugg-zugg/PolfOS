@@ -5,6 +5,7 @@
 import { api, clock, fill, h } from "./lib.js";
 import { diceAdminSection } from "./dice-admin.js";
 import { kenoAdminSection } from "./keno-admin.js";
+import { backshotAdminSection } from "./backshot-admin.js";
 import { bayouAdminSection } from "./bayou-admin.js";
 import * as sound from "./sounds.js";
 import { minesSection } from "./admin-mines.js";
@@ -251,7 +252,7 @@ export function createAdmin({ onSignedOut }) {
     },
 
     async casino() {
-      const [c, mines, kenoSection, blackjack, bayouSection, diceSection] = await Promise.all([load("/api/admin/casino"), load("/api/admin/casino/mines"), kenoAdminSection({ load, act }), load("/api/admin/casino/blackjack"), bayouAdminSection({ load, act }), diceAdminSection({ load, act })]);
+      const [c, mines, kenoSection, blackjack, bayouSection, diceSection, backshotSection] = await Promise.all([load("/api/admin/casino"), load("/api/admin/casino/mines"), kenoAdminSection({ load, act }), load("/api/admin/casino/blackjack"), bayouAdminSection({ load, act }), diceAdminSection({ load, act }), backshotAdminSection({ load, act })]);
       if (!c) return null;
       const n = (v) => Number(v).toLocaleString();
       const pct = (x) => `${(x * 100).toFixed(2)} %`;
@@ -305,6 +306,7 @@ export function createAdmin({ onSignedOut }) {
         kenoSection,
         bayouSection,
         diceSection,
+        backshotSection,
         blackjack ? blackjackSection(blackjack, act) : null,
         h("fieldset", { class: "group" }, h("legend", {}, "Daily punch card"),
           h("table", { class: "cp-table" }, h("tr", {}, days.map((_, i) => h("th", {}, `Day ${i + 1}`))), h("tr", {}, days.map((k, i) => h("td", {}, box(k, `Day ${i + 1} chips`))))),

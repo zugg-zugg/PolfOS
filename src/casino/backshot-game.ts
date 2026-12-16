@@ -1,6 +1,19 @@
 import { randomUUID } from "node:crypto";
 import type { Log } from "../core/log.ts";
-import { RACK_FLOATS, type BallSpot, type Shot, type ShotResult, rack } from "./backshot-physics.ts";
+import {
+  BALL_RADIUS,
+  FRAME_RATE,
+  HEAD_STRING_X,
+  MAX_TIP_OFFSET,
+  POCKETS,
+  RACK_FLOATS,
+  TABLE_LENGTH,
+  TABLE_WIDTH,
+  type BallSpot,
+  type Shot,
+  type ShotResult,
+  rack,
+} from "./backshot-physics.ts";
 import {
   DISCONNECT_FORFEIT_SECONDS,
   type EndReason,
@@ -86,6 +99,8 @@ export type MatchView = {
   serverSeed: string | null;
   clientSeeds: [string | null, string | null];
   rackNo: number;
+  /** Shots taken so far, so a browser knows whether it has already shown one. */
+  shots: number;
   breaker: Seat | null;
   rack: {
     balls: BallSpot[];
@@ -270,6 +285,7 @@ export class BackshotGame {
       openTableMinutes: OPEN_TABLE_MINUTES,
       xpBp: this.setting("backshotXpBp"),
       ballHold: BALL_HOLD,
+      table: { length: TABLE_LENGTH, width: TABLE_WIDTH, ballRadius: BALL_RADIUS, headStringX: HEAD_STRING_X, pockets: POCKETS, frameRate: FRAME_RATE, maxTipOffset: MAX_TIP_OFFSET },
       tables: this.tables(userId),
       match: mine ? this.#view(mine, userId) : null,
       stats: this.#stats.stats(userId),
@@ -381,9 +397,8 @@ export class BackshotGame {
     });
     this.#event("join", userId, { matchId: id, ...started });
     this.#emit(null, { type: "tables" });
-    const view = this.match(id, userId);
-    this.#emit(id, { type: "match", match: view });
-    return view;
+    this.#emit(id, { type: "match", match: this.match(id, null) });
+    return this.match(id, userId);
   }
 
   // ---- play ----
@@ -398,9 +413,8 @@ export class BackshotGame {
       this.#save(r, next, {});
       this.#record(r, seat, "place", { x, y }, null, t);
     });
-    const view = this.match(id, userId);
-    this.#emit(id, { type: "match", match: view });
-    return view;
+    this.#emit(id, { type: "match", match: this.match(id, null) });
+    return this.match(id, userId);
   }
 
   /** Takes a shot. `calledPocket` is needed on the 8 only. */
@@ -423,10 +437,9 @@ export class BackshotGame {
       }
       return { seat, played };
     });
-    const view = this.match(id, userId);
     const result = { frames: done.played.result.frames, events: done.played.result.events, duration: done.played.result.duration };
-    this.#emit(id, { type: "shot", match: view, seat: done.seat, result, outcome: done.played.outcome });
-    return { match: view, result, outcome: done.played.outcome };
+    this.#emit(id, { type: "shot", match: this.match(id, null), seat: done.seat, result, outcome: done.played.outcome });
+    return { match: this.match(id, userId), result, outcome: done.played.outcome };
   }
 
   /** Gives up the match: the opponent wins. */
@@ -437,9 +450,8 @@ export class BackshotGame {
       this.#record(r, seat, "concede", {}, null, t);
       this.#end(r, other(seat), "concede", t, { rated: true, state: forfeit(state, seat) });
     });
-    const view = this.match(id, userId);
-    this.#emit(id, { type: "match", match: view });
-    return view;
+    this.#emit(id, { type: "match", match: this.match(id, null) });
+    return this.match(id, userId);
   }
 
   /**
@@ -667,6 +679,7 @@ export class BackshotGame {
       serverSeed: over ? r.server_seed : null,
       clientSeeds: [r.client_seed_a, r.client_seed_b],
       rackNo: r.rack_no,
+      shots: r.shots,
       breaker: r.breaker as Seat | null,
       rack: state
         ? {
@@ -697,6 +710,7 @@ export class BackshotGame {
     this.#log.info({ component: "backshot", event: type, eventId: id, user: userId, ...data }, `backshot: ${type}`);
   }
 
+  /** Tells the streams. A match in an event is seen by nobody (`you` is null): each stream fills in its own seat. */
   #emit(matchId: string | null, e: TableEvent): void {
     for (const fn of this.#listeners) {
       try {
