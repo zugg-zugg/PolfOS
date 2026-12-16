@@ -27,12 +27,12 @@ function players(split) {
 }
 
 /**
- * The rules panel. `opts.shotClockSeconds` and `opts.forfeitSeconds` come from
- * the table. Pass `opts.prizeSplits` (a list of
+ * The rules panel. `opts.shotClockSeconds`, `opts.forfeitSeconds`,
+ * `opts.openTableMinutes` and `opts.xpBp` come from the table's info. Pass `opts.prizeSplits` (a list of
  * `{ minPlayers, maxPlayers, sharesBp }`) on the bracket page to add how the
  * prize pool is shared. Uses the casino's `.help` styles.
  */
-export function rulesPanel({ shotClockSeconds, forfeitSeconds, prizeSplits = null }) {
+export function rulesPanel({ shotClockSeconds, forfeitSeconds, openTableMinutes, xpBp, prizeSplits = null }) {
   return h("div", { class: "help backshot-rules" },
     h("h3", {}, "Backshot Billiards: 8-ball"),
     h("p", {}, "Two players, one table. Pot all of your balls, then pot the 8 to win the rack. Solids are 1 to 7 and stripes are 9 to 15."),
@@ -76,6 +76,10 @@ export function rulesPanel({ shotClockSeconds, forfeitSeconds, prizeSplits = nul
       h("li", {}, "Per ball: your opponent pays you the ball price for each of your balls you pot on your own shot. A ball of yours that your opponent knocks in doesn't count. Winning the rack earns one more ball price."),
       h("li", {}, "Your chips are held when the match starts, so nobody can walk away owing. The house takes nothing."),
       h("li", {}, "VIP and punch card bonuses don't apply to Backshot Billiards."),
+      xpBp > 0
+        ? h("li", {}, `A chip match that ends with a winner earns both players XP: ${xpBp / 100} % of the chips they put up. Friendly 0-chip matches and draws earn none.`)
+        : null,
+      h("li", {}, `If nobody joins your table within ${span(openTableMinutes * 60)}, it closes and your chips come back.`),
     ),
 
     h("h3", {}, "Rating and stats"),
