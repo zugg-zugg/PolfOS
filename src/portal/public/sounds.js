@@ -315,3 +315,44 @@ export const bayouWhistle = () =>
       note(f, 0, 1.1, { type: "sine", volume: 0.05, attack: 0.15, detune: 12, bus: casinoBus });
     }
   });
+
+// ---- Bustin.tv ----
+
+/** Bustin On: the spitball leaves the straw, a quick rising "fwip". */
+export const spit = () =>
+  play(() => {
+    swell(0, 0.18, 0.12);
+    glide(300, 1100, 0, 0.14, { type: "sine", volume: 0.07 });
+  });
+
+/** Bustin On: the splat, a wet low thump with a slap of noise. */
+export const splat = () =>
+  play(() => {
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(220, t);
+    osc.frequency.exponentialRampToValueAtTime(55, t + 0.25);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.4, t + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    osc.connect(gain);
+    gain.connect(master);
+    osc.start(t);
+    osc.stop(t + 0.35);
+    const buffer = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.12), ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 1800;
+    const ng = ctx.createGain();
+    ng.gain.value = 0.25;
+    src.connect(filter);
+    filter.connect(ng);
+    ng.connect(master);
+    src.start(t);
+  });
