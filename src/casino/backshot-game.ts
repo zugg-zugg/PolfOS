@@ -54,7 +54,7 @@ import { type CasinoStore, InsufficientFunds } from "./store.ts";
 export type Wager = "winner" | "ball";
 export type MatchStatus = "open" | "playing" | "done" | "cancelled" | "void";
 /** Why a match ended, past the rack's own reasons. */
-export type MatchEnd = EndReason | "concede" | "away" | "both-away" | "admin" | "season-end" | "cancelled" | "expired";
+export type MatchEnd = EndReason | "concede" | "away" | "both-away" | "admin" | "season-end" | "cancelled" | "expired" | "no-show";
 
 export const BACKSHOT_SETTINGS = {
   /** 1 = players can open and join tables, 0 = closed (matches already on play out). */
@@ -81,6 +81,9 @@ const AWAY_MS = DISCONNECT_FORFEIT_SECONDS * 1000;
 /** A table nobody joins closes by itself after this long, and its stake goes back. */
 export const OPEN_TABLE_MINUTES = 30;
 const OPEN_TABLE_MS = OPEN_TABLE_MINUTES * 60_000;
+/** A tournament match waits this long for both players to come to the table (the owner's choice). */
+export const SHOW_UP_MINUTES = 10;
+const SHOW_UP_MS = SHOW_UP_MINUTES * 60_000;
 
 /** XP for putting up `hold` chips, rounded down. */
 export const xpFor = (hold: number, xpBp: number): number => Math.floor((hold * xpBp) / 10_000);
@@ -113,6 +116,8 @@ export type MatchView = {
     onEight: [boolean, boolean];
   } | null;
   deadline: number | null;
+  /** A tournament match waiting for its players: when the wait runs out. Null once both are here. */
+  showBy: number | null;
   away: [number | null, number | null];
   holds: [number, number];
   pays: [number | null, number | null];
@@ -130,7 +135,8 @@ export type TableEvent =
   | { type: "match"; match: MatchView }
   | { type: "shot"; match: MatchView; seat: Seat; result: Pick<ShotResult, "frames" | "events" | "duration">; outcome: ShotOutcome }
   | { type: "chat"; line: ChatLine }
-  | { type: "chat-delete"; id: number };
+  | { type: "chat-delete"; id: number }
+  | { type: "tournaments"; id: string };
 
 export type DumpFlag = { matchId: string; winner: string; loser: string; netChips: number; threshold: number };
 
@@ -152,6 +158,7 @@ type Row = {
   state: string | null;
   shots: number;
   deadline: number | null;
+  show_by: number | null;
   away_a: number | null;
   away_b: number | null;
   hold_a: number;
@@ -204,6 +211,8 @@ export class BackshotGame {
   #clock: ReturnType<typeof setInterval> | undefined;
   /** Whether a player has a stream open on a match. Without one (tests), everyone counts as here. */
   #here: (userId: string, matchId: string) => boolean = () => true;
+  /** Why a player can't sit at a casual table right now (a tournament they're still in), or null. */
+  #casualGuard: (userId: string) => string | null = () => null;
 
   constructor(o: { store: CasinoStore; casino: Casino; stats: BackshotStats; log: Log; now?: () => number }) {
     this.#store = o.store;
@@ -253,6 +262,11 @@ export class BackshotGame {
       if (before !== value) this.#casino.saveGameSetting(adminId, key, before, value);
     }
     return this.settings();
+  }
+
+  /** Tournaments keep their players away from casual tables until they're out. */
+  setCasualGuard(fn: (userId: string) => string | null): void {
+    this.#casualGuard = fn;
   }
 
   /** The streams tell the game who is at which table, so a match starting with a player gone starts their away clock. */
@@ -347,6 +361,7 @@ export class BackshotGame {
     const hold = holdFor(wager, amount);
     this.#store.tx(() => {
       this.#checkFree(userId);
+      this.#checkCasual(userId);
       const season = this.#store.activeSeason();
       this.#store.db
         .prepare(
@@ -379,7 +394,9 @@ export class BackshotGame {
       const r = this.#get(id);
       if (r.status !== "open") throw new CasinoError(409, "That table is no longer open.");
       if (r.player_a === userId) throw new CasinoError(409, "You can't join your own table.");
+      if (r.tournament_id !== null) throw new CasinoError(409, "That's a tournament table.");
       this.#checkFree(userId);
+      this.#checkCasual(userId);
       const hold = holdFor(r.wager, r.amount);
       this.#hold(userId, hold, id, t);
       const seeds: [string, string] = [this.#casino.seeds(r.player_a).clientSeed, this.#casino.seeds(userId).clientSeed];
@@ -402,6 +419,34 @@ export class BackshotGame {
     this.#emit(null, { type: "tables" });
     this.#emit(id, { type: "match", match: this.match(id, null) });
     return this.match(id, userId);
+  }
+
+  /**
+   * Starts a tournament match between two players: no chips at stake (the prizes
+   * are the tournament's), one rack. Seat a is the higher seed. Both players get
+   * SHOW_UP_MINUTES to come to the table before the shot clock starts.
+   */
+  startTournamentMatch(tournamentId: string, a: string, b: string): MatchView {
+    const t = this.#now();
+    const id = randomUUID();
+    const serverSeed = newServerSeed();
+    this.#store.tx(() => {
+      this.#checkFree(a);
+      this.#checkFree(b);
+      const seeds: [string, string] = [this.#casino.seeds(a).clientSeed, this.#casino.seeds(b).clientSeed];
+      const f = rackFloats(serverSeed, seeds, 0);
+      const breaker = firstBreaker(f);
+      const state = newRack(rack(f), breaker);
+      this.#store.db
+        .prepare(
+          `INSERT INTO backshot_matches (id, status, wager, amount, player_a, player_b, season_id, tournament_id, server_seed, server_hash,
+             client_seed_a, client_seed_b, breaker, state, show_by, created_at, started_at, updated_at)
+           VALUES (?, 'playing', 'winner', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(id, a, b, this.#store.activeSeason()?.id ?? null, tournamentId, serverSeed, hashSeed(serverSeed), seeds[0], seeds[1], breaker, JSON.stringify(state), t + SHOW_UP_MS, t, t, t);
+    });
+    this.#event("tourney.match", null, { matchId: id, tournamentId, players: [a, b] });
+    return this.match(id, null);
   }
 
   // ---- play ----
@@ -464,6 +509,11 @@ export class BackshotGame {
   present(userId: string, here: boolean): void {
     const r = this.#active(userId);
     if (!r || r.status !== "playing") return;
+    // While a tournament match waits for its players, coming and going isn't timed: tick() checks who's here.
+    if (r.show_by !== null) {
+      this.tick();
+      return;
+    }
     const col = r.player_a === userId ? "away_a" : "away_b";
     const was = r.player_a === userId ? r.away_a : r.away_b;
     const t = this.#now();
@@ -484,8 +534,9 @@ export class BackshotGame {
     for (const r of this.#rows("WHERE status = 'open' AND created_at <= ?", t - OPEN_TABLE_MS)) {
       this.#end(r, null, "expired", t, { rated: false });
     }
+    for (const r of this.#rows("WHERE status = 'playing' AND show_by IS NOT NULL")) this.#showUp(r, t);
     const due = this.#rows(
-      "WHERE status = 'playing' AND (deadline <= ? OR away_a <= ? OR away_b <= ?)",
+      "WHERE status = 'playing' AND show_by IS NULL AND (deadline <= ? OR away_a <= ? OR away_b <= ?)",
       t,
       t - AWAY_MS,
       t - AWAY_MS,
@@ -515,10 +566,52 @@ export class BackshotGame {
     }
   }
 
+  /**
+   * A tournament match waiting for its players: it starts once both are at the
+   * table. When the wait runs out, whoever came wins; if nobody did, the higher
+   * seed (seat a) goes through, unrated.
+   */
+  #showUp(r: Row, t: number): void {
+    const here = [this.#here(r.player_a, r.id), this.#here(r.player_b!, r.id)];
+    if (here[0] && here[1]) {
+      this.#store.db.prepare("UPDATE backshot_matches SET show_by = NULL, deadline = ?, updated_at = ? WHERE id = ? AND show_by IS NOT NULL").run(t + CLOCK_MS, t, r.id);
+      this.#emit(r.id, { type: "match", match: this.#view(this.#get(r.id), null) });
+      return;
+    }
+    if (r.show_by! > t) return;
+    const state = JSON.parse(r.state!) as RackState;
+    if (here[0] || here[1]) {
+      const gone: Seat = here[0] ? 1 : 0;
+      this.#store.tx(() => {
+        this.#record(r, gone, "no-show", {}, null, t);
+        this.#end(r, other(gone), "no-show", t, { rated: true, state: forfeit(state, gone) });
+      });
+    } else {
+      this.#end(r, 0, "no-show", t, { rated: false });
+    }
+  }
+
+  /** An admin settles a stuck tournament match: `seat` goes through. Unrated. */
+  adminAward(adminId: string, id: string, seat: Seat): MatchView {
+    const r = this.#get(id);
+    if (r.tournament_id === null) throw new CasinoError(409, "Only tournament matches can be awarded. Call this one off instead.");
+    if (r.status !== "playing") throw new CasinoError(409, "That match is already over.");
+    this.#end(r, seat, "admin", this.#now(), { rated: false, by: adminId });
+    return this.match(id, adminId);
+  }
+
+  /** Ends a tournament match with nobody going through, when its tournament is called off. Unrated. */
+  callOffTournamentMatch(adminId: string, id: string): void {
+    const r = this.#get(id);
+    if (r.tournament_id === null || r.status !== "playing") return;
+    this.#end(r, null, "admin", this.#now(), { rated: false, by: adminId });
+  }
+
   /** An admin calls a match off: every chip goes back and it counts as a draw. */
   adminVoid(adminId: string, id: string): MatchView {
     const r = this.#get(id);
     if (r.status !== "open" && r.status !== "playing") throw new CasinoError(409, "That match is already over.");
+    if (r.tournament_id !== null) throw new CasinoError(409, "A tournament match needs a winner: award it to one player instead.");
     this.#end(r, null, "admin", this.#now(), { rated: r.status === "playing", by: adminId });
     return this.match(id, adminId);
   }
@@ -533,6 +626,11 @@ export class BackshotGame {
   /** One table or match at a time. Call inside tx(). */
   #checkFree(userId: string): void {
     if (this.#active(userId)) throw new CasinoError(409, "Finish or close your other table first.");
+  }
+
+  #checkCasual(userId: string): void {
+    const why = this.#casualGuard(userId);
+    if (why) throw new CasinoError(409, why);
   }
 
   #active(userId: string): Row | undefined {
@@ -554,6 +652,7 @@ export class BackshotGame {
     const seat: Seat | null = r.player_a === userId ? 0 : r.player_b === userId ? 1 : null;
     if (seat === null) throw new CasinoError(403, "You're not playing at this table.");
     if (r.status !== "playing") throw new CasinoError(409, "This match isn't being played.");
+    if (r.show_by !== null) throw new CasinoError(409, "Waiting for both players to come to the table.");
     return { r, seat, state: JSON.parse(r.state!) as RackState };
   }
 
@@ -601,7 +700,7 @@ export class BackshotGame {
       this.#store.db
         .prepare(
           `UPDATE backshot_matches SET status = ?, state = coalesce(?, state), pay_a = ?, pay_b = ?, winner = ?, end_reason = ?,
-             deadline = NULL, ended_at = ?, updated_at = ? WHERE id = ?`,
+             deadline = NULL, show_by = NULL, ended_at = ?, updated_at = ? WHERE id = ?`,
         )
         .run(status, state ? JSON.stringify(state) : null, pays[0], pays[1], winnerId, reason, t, t, cur.id);
       if (status === "done") {
@@ -696,6 +795,7 @@ export class BackshotGame {
           }
         : null,
       deadline: r.deadline,
+      showBy: r.show_by,
       away: [r.away_a, r.away_b],
       holds: [r.hold_a, r.hold_b],
       pays: [r.pay_a, r.pay_b],
@@ -713,8 +813,8 @@ export class BackshotGame {
     this.#log.info({ component: "backshot", event: type, eventId: id, user: userId, ...data }, `backshot: ${type}`);
   }
 
-  /** Sends an event to a match's streams, for parts of the table that aren't the game (its chat). */
-  publish(matchId: string, e: TableEvent): void {
+  /** Sends an event to a match's streams (null: the lobby's), for parts that aren't the game: its chat, tournaments. */
+  publish(matchId: string | null, e: TableEvent): void {
     this.#emit(matchId, e);
   }
 

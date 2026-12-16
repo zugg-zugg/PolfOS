@@ -23,6 +23,7 @@ import { blackjackRoutes } from "./blackjack-routes.ts";
 import type { BackshotChat } from "../casino/backshot-chat.ts";
 import type { BackshotGame } from "../casino/backshot-game.ts";
 import type { BackshotStats } from "../casino/backshot-stats.ts";
+import type { BackshotTournaments } from "../casino/backshot-tournament.ts";
 import { type BackshotStreams, backshotRoutes } from "./backshot-routes.ts";
 import { type BustinDeps, bustinPublic, bustinRoutes } from "./bustin-routes.ts";
 import { minesRoutes } from "./mines-routes.ts";
@@ -56,7 +57,7 @@ export interface PortalDeps {
   /** Bustin.tv. Absent: its routes don't exist. */
   bustin?: BustinDeps;
   /** Backshot Billiards, on the same casino books. Absent: its routes don't exist. */
-  backshot?: { game: BackshotGame; stats: BackshotStats; streams: BackshotStreams; chat: BackshotChat };
+  backshot?: { game: BackshotGame; stats: BackshotStats; streams: BackshotStreams; chat: BackshotChat; tournaments: BackshotTournaments };
   /** The media library, so admins can find videos to add. */
   library?: Library;
   now?: () => number;
@@ -303,7 +304,7 @@ export function createPortalServer(deps: PortalDeps): Server {
     ...(deps.mines ? minesRoutes({ mines: deps.mines, store, now }) : {}),
     ...(deps.blackjack ? blackjackRoutes({ blackjack: deps.blackjack, store, now }) : {}),
     ...(deps.backshot
-      ? backshotRoutes({ backshot: deps.backshot.game, stats: deps.backshot.stats, streams: deps.backshot.streams, chat: deps.backshot.chat, store, headers, now, streaming: STREAMING })
+      ? backshotRoutes({ backshot: deps.backshot.game, stats: deps.backshot.stats, streams: deps.backshot.streams, chat: deps.backshot.chat, tournaments: deps.backshot.tournaments, store, headers, now, streaming: STREAMING })
       : {}),
     ...(deps.bustin ? bustinRoutes({ ...deps.bustin, key, store, messenger, streamUrl: deps.streamUrl, headers, now, streaming: STREAMING }) : {}),
     ...adminRoutes({ store, settings: deps.settings, log, now, logDir: deps.logDir, messenger, library: deps.library }),

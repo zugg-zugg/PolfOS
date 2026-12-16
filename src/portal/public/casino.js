@@ -7,7 +7,7 @@ import * as sound from "./sounds.js";
 import { createMinesVerifier, minesArt, mult as minesMult } from "./mines.js";
 import { bayouArt, bayouHistoryText, createBayouVerifier } from "./bayou.js";
 import { createBlackjackVerifier } from "./blackjack.js";
-import { createBackshotVerifier, drawBall } from "./backshot-shared.js";
+import { createBackshotDrawVerifier, createBackshotVerifier, drawBall } from "./backshot-shared.js";
 
 const BP = 10_000;
 const RISKS = [["low", "Low"], ["medium", "Medium"], ["high", "High"]];
@@ -896,6 +896,7 @@ export function createFairness({ os, onSignedOut }) {
   const blackjackBox = createBlackjackVerifier();
   const bayouBox = createBayouVerifier();
   const backshotBox = createBackshotVerifier();
+  const drawBox = createBackshotDrawVerifier();
   let tables = null;
   let keno = null;
   let dice = null;
@@ -931,7 +932,8 @@ export function createFairness({ os, onSignedOut }) {
     minesBox.el,
     blackjackBox.el,
     bayouBox.el,
-    backshotBox.el);
+    backshotBox.el,
+    drawBox.el);
 
   async function load() {
     try {
@@ -1078,6 +1080,7 @@ export function createFairness({ os, onSignedOut }) {
       unwatch();
       window.removeEventListener("pc:verify", prefill);
       backshotBox.close();
+      drawBox.close();
     },
   };
 }

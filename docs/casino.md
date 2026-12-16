@@ -509,7 +509,7 @@ and `respins`), `bet.bonus`, `bet.rejected` (reasons `disabled`, `symbol`, `amou
 (`game: "bayou-free"`, `prizes`, `landed`, `bonusBp`, `payout`, `balanceAfter`, the seeds and nonce),
 `freespin.rejected` (`season`, `player`, `notReady`) and `freespin.error`.
 
-## Backshot Billiards (tournaments still to come)
+## Backshot Billiards
 
 Player-vs-player 8-ball. The house takes nothing and VIP and punch card bonuses don't apply.
 
@@ -563,3 +563,31 @@ Player-vs-player 8-ball. The house takes nothing and VIP and punch card bonuses 
     10 minutes, 1 hour or 1 day (or lift it). Both go in the admin history. Admins aren't held by timeouts.
   - **Events:** `backshot.chat` (with the text), `backshot.chat.rejected`, `backshot.chat.delete`,
     `backshot.chat.timeout`.
+- **Tournaments** (`src/casino/backshot-tournament.ts`, migration 12, browser side `backshot-tourney.js`,
+  Control Panel in `backshot-admin.js`). The owner's rules:
+  - **Admins only** set them up: a name, the most players (2 to 64), and who pays. **House-paid:** the admin
+    sets the prize pool and the house pays it. **Entry fee:** each player pays it at sign-up (ledger kind
+    `backshot_entry`), and the pool is every fee. The house takes nothing either way.
+  - Players sign up and can withdraw (fee back) until an admin starts it. Starting draws the bracket and
+    closes any casual table an entrant has open.
+  - **Single elimination, one rack a match.** No chips change hands in a match; ratings and stats count.
+    The **two semi-final losers play off for 3rd**, so 1st to 4th are decided exactly.
+  - **The draw is random and provably fair:** entrants sorted by user ID, then shuffled from the end with
+    `floats(serverSeed, "id1,id2,…", 0)`. Seed 1 is first. Bracket positions follow the usual seed order
+    (for 8: 1, 8, 4, 5, 2, 7, 3, 6), so byes go to the first seeds drawn. The seed's hash shows at sign-up,
+    and the seed itself once the bracket is drawn. Provably Fair has a box that redoes the draw.
+  - A match starts when both its players are known and free. **They get 10 minutes to come to the table**
+    (`show_by`); the shot clock starts once both are there. If only one comes, they go through (rated). If
+    nobody comes, the higher seed (seat a) goes through, unrated. After that the usual 3-minute away rule
+    applies.
+  - **Prizes:** 1 to 4 paid places. By default the split depends on entrants: 2–4 players 100 %, 5–8 70/30,
+    9 or more 50/30/20. The admin can set their own split (1 to 4 shares adding up to 100 %) when setting it
+    up. A place nobody finished in, and any rounding, goes to 1st. Prizes are ledger kind `backshot_prize`,
+    and the result goes into everyone's lifetime stats (`recordTournament`).
+  - A player still in a tournament (or waiting for the 3rd-place playoff) can't sit at casual tables.
+  - Admins can **award** a stuck tournament match to one player (unrated) instead of calling it off, and
+    can **call off** a whole tournament: matches on end with nobody going through and every entry fee goes
+    back. The season ending does the same. Setting up, starting, calling off and awarding are in the admin
+    history.
+  - **Events:** `backshot.tourney.create`, `.signup`, `.withdraw`, `.start` (with the seeds and the revealed
+    seed), `.match`, `.advance`, `.finish`, `.cancel`.

@@ -17,6 +17,7 @@ import { MinesGame } from "../src/casino/mines-game.ts";
 import { BackshotChat } from "../src/casino/backshot-chat.ts";
 import { BackshotGame } from "../src/casino/backshot-game.ts";
 import { BackshotStats } from "../src/casino/backshot-stats.ts";
+import { BackshotTournaments } from "../src/casino/backshot-tournament.ts";
 import { BackshotStreams } from "../src/portal/backshot-routes.ts";
 import { Discord } from "../src/portal/discord.ts";
 import { createPortalServer, STREAM_TOKEN_TTL_S } from "../src/portal/server.ts";
@@ -162,7 +163,13 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[], wit
   const backshotGame = casinoStore && casino && backshotStats && new BackshotGame({ store: casinoStore, casino, stats: backshotStats, log, now: () => clock.now });
   const backshot =
     backshotGame && backshotStats && casinoStore
-      ? { game: backshotGame, stats: backshotStats, streams: new BackshotStreams(backshotGame), chat: new BackshotChat({ store: casinoStore, game: backshotGame, log, now: () => clock.now }) }
+      ? {
+          game: backshotGame,
+          stats: backshotStats,
+          streams: new BackshotStreams(backshotGame),
+          chat: new BackshotChat({ store: casinoStore, game: backshotGame, log, now: () => clock.now }),
+          tournaments: new BackshotTournaments({ store: casinoStore, casino: casino!, game: backshotGame, stats: backshotStats, log, now: () => clock.now }),
+        }
       : undefined;
   const server = createPortalServer({
     store,
@@ -1144,3 +1151,36 @@ test("Backshot table chat: anyone signed in can talk at a table, and only admins
   assert.deepEqual(store.adminLog(10).map((x) => x.action).filter((x) => x.startsWith("backshot chat")).sort(), ["backshot chat delete", "backshot chat timeout"]);
   stream.close();
 });
+
+test("Backshot tournaments: admins create and start them, players sign up, and it's all in the admin history", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, store } = await start(t, ADMIN, undefined, true);
+  const a = await login(user("400000000000000004"));
+  const b = await login(user("500000000000000005"));
+  const admin = await login(user("600000000000000006", [ROLE, ADMIN]));
+  for (const c of [a, b]) await call("/api/casino/enter", { method: "POST", cookie: c });
+  const body = { name: "Rack Attack", funding: "entry", amount: 500, maxPlayers: 8, splitBp: null };
+
+  assert.equal((await call("/api/admin/casino/backshot/tournament/create", { method: "POST", cookie: a, body })).status, 403);
+  assert.equal((await call("/api/admin/casino/backshot/tournament/create", { method: "POST", cookie: admin, body: { ...body, funding: "free" } })).status, 400);
+  const created = (await call("/api/admin/casino/backshot/tournament/create", { method: "POST", cookie: admin, body })).json;
+  for (const c of [a, b]) assert.equal((await call("/api/casino/backshot/tournament/signup", { method: "POST", cookie: c, body: { id: created.id } })).status, 200);
+  const list = (await call("/api/casino/backshot/tournaments", { cookie: a })).json;
+  assert.deepEqual([list.tournaments[0].entrants.length, list.tournaments[0].entered, list.tournaments[0].pool], [2, true, 1000]);
+  assert.equal(list.prizeSplits.length, 3);
+
+  assert.equal((await call("/api/admin/casino/backshot/tournament/start", { method: "POST", cookie: a, body: { id: created.id } })).status, 403);
+  const started = (await call("/api/admin/casino/backshot/tournament/start", { method: "POST", cookie: admin, body: { id: created.id } })).json;
+  const final = started.bracket.rounds[0][0];
+  assert.equal(final.status, "playing");
+  const awarded = await call("/api/admin/casino/backshot/award", { method: "POST", cookie: admin, body: { id: final.matchId, seat: 0 } });
+  assert.equal(awarded.status, 200);
+  const done = (await call(`/api/casino/backshot/tournament?id=${created.id}`, { cookie: b })).json;
+  assert.equal(done.status, "done");
+  assert.equal(done.result.prizes[final.players[0].userId], 1000);
+  assert.deepEqual(
+    store.adminLog(20).map((x) => x.action).filter((x) => x.startsWith("backshot")).sort(),
+    ["backshot award match", "backshot tournament create", "backshot tournament start"],
+  );
+});
+
