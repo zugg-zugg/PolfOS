@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="88" height="31" viewBox="0 0 88 31">
+  <!-- An 88x31 web badge, like the ones at the bottom of every 2000s homepage. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#cfe2fb"/>
+    </linearGradient>
+    <linearGradient id="pill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7ee04d"/>
+      <stop offset="1" stop-color="#2f9a1c"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="87" height="30" fill="url(#bg)" stroke="#0b1f5c"/>
+  <text x="5" y="21" font-family="'Arial Black', 'Trebuchet MS', sans-serif" font-weight="900" font-size="14" fill="#1a7ef0" stroke="#0b1f5c" stroke-width=".6">Bustin</text>
+  <rect x="59" y="8" width="25" height="16" rx="5" fill="url(#pill)" stroke="#0b1f5c"/>
+  <text x="71.5" y="20.5" text-anchor="middle" font-family="'Arial Black', 'Trebuchet MS', sans-serif" font-weight="900" font-size="11" fill="#fff">.tv</text>
+</svg>
