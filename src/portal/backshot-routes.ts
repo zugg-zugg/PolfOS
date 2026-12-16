@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { type BackshotChat, CHAT_MAX, CHAT_TIMEOUTS_S } from "../casino/backshot-chat.ts";
+import { type BackshotChat, CHAT_AFTER_MATCH_SECONDS, CHAT_MAX, CHAT_TIMEOUTS_S } from "../casino/backshot-chat.ts";
 import { BACKSHOT_SETTINGS, type BackshotGame, type MatchView, type TableEvent } from "../casino/backshot-game.ts";
 import type { Seat } from "../casino/backshot-rules.ts";
 import type { BackshotStats } from "../casino/backshot-stats.ts";
@@ -161,7 +161,7 @@ export function backshotRoutes(o: {
   });
 
   const routes: Record<string, PortalHandler> = {
-    "GET /api/casino/backshot": ({ viewer }) => game.info(viewer.userId),
+    "GET /api/casino/backshot": ({ viewer }) => ({ ...game.info(viewer.userId), chatAfterSeconds: CHAT_AFTER_MATCH_SECONDS }),
     "GET /api/casino/backshot/live": () => game.live(),
     "GET /api/casino/backshot/match": ({ url, viewer }) => game.match(parse(matchId, url.searchParams.get("id")), viewer.userId),
     "GET /api/casino/backshot/match/log": ({ url }) => game.log(parse(matchId, url.searchParams.get("id"))),

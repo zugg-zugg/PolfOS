@@ -8,12 +8,25 @@ import * as sound from "./sounds.js";
 
 const TIMEOUT_LABEL = { 60: "1 min", 600: "10 min", 3600: "1 hour", 86400: "1 day" };
 
-/** `onSignedOut` runs on a 401. */
-export function createTableChat({ os, onSignedOut }) {
+/**
+ * When a match's chat closes, in ms since 1970: Infinity while the table waits or the
+ * match is on, `afterSeconds` past the end of a match that was played (the "gg"
+ * window), and 0 for a table closed before anyone joined. Same rule as the server.
+ */
+export function chatOpenUntil(m, afterSeconds) {
+  if (!m) return 0;
+  if (m.status === "open" || m.status === "playing") return Infinity;
+  if ((m.status === "done" || m.status === "void") && m.endedAt) return m.endedAt + afterSeconds * 1000;
+  return 0;
+}
+
+/** `onSignedOut` runs on a 401. `afterSeconds()` is how long chat stays open after a match. */
+export function createTableChat({ os, onSignedOut, afterSeconds }) {
   let match = null;
   let lines = [];
   let meta = { max: 300, moderator: false, timedOutUntil: null, timeouts: [] };
   let loadingFor = null;
+  let closeTimer;
 
   const log = h("div", { class: "bs-chatlog", role: "log", "aria-live": "polite", "aria-label": "Table chat" });
   const input = h("input", { type: "text", maxlength: 300, placeholder: "Say something to the table…", "aria-label": "Chat message" });
@@ -27,7 +40,8 @@ export function createTableChat({ os, onSignedOut }) {
     }
   });
 
-  const open = () => match && (match.status === "open" || match.status === "playing");
+  const open = () => Date.now() < chatOpenUntil(match, afterSeconds());
+  const live = () => match && (match.status === "open" || match.status === "playing");
   const seatClass = (userId) => (match?.players[0]?.userId === userId ? "bs-p0" : match?.players[1]?.userId === userId ? "bs-p1" : "");
 
   /** Shows this match's chat: the history is loaded when the match changes. */
@@ -62,8 +76,14 @@ export function createTableChat({ os, onSignedOut }) {
   function state() {
     const out = meta.timedOutUntil && meta.timedOutUntil > Date.now();
     input.disabled = send.disabled = !open() || Boolean(out);
+    // Close the box by itself when the "gg" window runs out.
+    clearTimeout(closeTimer);
+    const until = chatOpenUntil(match, afterSeconds());
+    if (open() && until !== Infinity) closeTimer = setTimeout(state, until - Date.now() + 50);
     note.textContent = !open()
-      ? "Chat closed when the match ended."
+      ? "Chat closed after the match."
+      : !live()
+        ? "The match is over. Chat stays open a couple of minutes for a gg."
       : out
         ? `You're timed out of table chat until ${new Date(meta.timedOutUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`
         : "Players and everyone watching share this chat. Be a good sport.";
@@ -131,6 +151,7 @@ export function createTableChat({ os, onSignedOut }) {
   return {
     el,
     show,
+    close: () => clearTimeout(closeTimer),
     reload,
     /** A line from the stream. */
     line(l) {

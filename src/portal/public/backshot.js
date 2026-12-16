@@ -7,7 +7,7 @@ import { api, fill, h, reducedMotion } from "./lib.js";
 import * as sound from "./sounds.js";
 import { pocketName, rulesPanel } from "./backshot-rules.js";
 import { ballChip, drawBall, verifyBackshotMatch } from "./backshot-shared.js";
-import { createTableChat } from "./backshot-chat.js";
+import { chatOpenUntil, createTableChat } from "./backshot-chat.js";
 import { createTournaments } from "./backshot-tourney.js";
 
 const num = (n) => Number(n).toLocaleString();
@@ -93,7 +93,9 @@ export function createBackshot({ os, onSignedOut }) {
   const hint = h("div", { class: "bs-hint" });
   const banner = h("div", { class: "bs-banner", hidden: true });
   const board = h("div", { class: "board bs-board" }, h("div", { class: "bs-fit" }, canvas), banner);
-  const chat = createTableChat({ os, onSignedOut });
+  const chatAfter = () => info?.chatAfterSeconds ?? 120;
+  const chat = createTableChat({ os, onSignedOut, afterSeconds: chatAfter });
+  let ggTimer;
   const tourneys = createTournaments({ os, onSignedOut, watch: (id) => watch(id), getInfo: () => info });
   const stakeEl = h("small");
   const stopWatchingButton = h("button", { class: "btn23", type: "button", onclick: () => leaveTable() }, "Stop watching");
@@ -196,8 +198,15 @@ export function createBackshot({ os, onSignedOut }) {
       aim.locked = false;
       lastNote = "";
     }
-    const live = m.status === "open" || m.status === "playing";
-    streamMatch(live ? m.id : null);
+    // The stream stays open through the "gg" window, so chat after the match still arrives.
+    const until = chatOpenUntil(m, chatAfter());
+    streamMatch(Date.now() < until ? m.id : null);
+    clearTimeout(ggTimer);
+    if (until !== Infinity && Date.now() < until) {
+      ggTimer = setTimeout(() => {
+        if (match?.id === m.id) streamMatch(null);
+      }, until - Date.now() + 100);
+    }
   }
 
   /** A change at the table from the stream. */
@@ -1029,6 +1038,8 @@ export function createBackshot({ os, onSignedOut }) {
       closed = true;
       clearTimeout(infoTimer);
       clearInterval(clockTimer);
+      clearTimeout(ggTimer);
+      chat.close();
       cancelAnimationFrame(rafId);
       lobbyStream?.close();
       matchStream?.close();

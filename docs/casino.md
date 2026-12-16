@@ -556,7 +556,8 @@ Player-vs-player 8-ball. The house takes nothing and VIP and punch card bonuses 
     a Call off button (draw, chips back, in the admin history).
 - **Table chat** (`src/casino/backshot-chat.ts`, migration 11, browser side `backshot-chat.js`): one chat per
   match, shared by both players and everyone watching. It's open while the table is open or the match is
-  on, and closes when the match ends. Up to 300 characters a line and 20 lines per 20 seconds. Lines go out
+  on, and for 2 minutes after a played match ends, for a "gg" (`CHAT_AFTER_MATCH_SECONDS`). Browsers keep
+  the match's stream open that long. Up to 300 characters a line and 20 lines per 20 seconds. Lines go out
   on the match's stream (`chat` and `chat-delete` events), and the history (latest 50) is fetched again
   whenever the stream reconnects. Chat is kept **7 days**, deleted lines included.
   - **Moderation (admins only):** delete a line, or time a player out of every table's chat for 1 minute,
