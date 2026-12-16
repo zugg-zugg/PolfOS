@@ -183,3 +183,73 @@ export function createBackshotVerifier() {
   prefill();
   return { el, close: () => window.removeEventListener("pc:verify-backshot", prefill) };
 }
+
+// ---- tournament draws ----
+
+/**
+ * A tournament's seeding, as the server draws it (src/casino/backshot-tournament.ts):
+ * entrants sorted by user ID, then shuffled from the end with
+ * floats(serverSeed, "id1,id2,…", 0). Seed 1 first.
+ */
+export async function drawSeeds(serverSeed, entrants) {
+  const order = [...entrants].sort();
+  const f = await fairFloats(serverSeed, order.join(","), 0, order.length);
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(f[order.length - 1 - i] * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return order;
+}
+
+let pendingDraw = null;
+/** Opens the Provably Fair window ready to check a tournament's draw. */
+export function verifyBackshotDraw(os, tournament) {
+  pendingDraw = tournament;
+  window.dispatchEvent(new CustomEvent("pc:verify-backshot-draw"));
+  os.open("casino-fair");
+}
+
+/** The tournament draw checker in the Provably Fair window. */
+export function createBackshotDrawVerifier() {
+  const server = h("input", { type: "text", class: "bs-wide", "aria-label": "Tournament server seed" });
+  const hash = h("input", { type: "text", class: "bs-wide", "aria-label": "Tournament server seed hash" });
+  const ids = h("input", { type: "text", class: "bs-wide", "aria-label": "Entrants' user IDs, separated by commas" });
+  const out = h("div", { class: "out" }, "Each tournament's seed is shown once its bracket is drawn. Open a tournament and press Check the draw, or fill these in.");
+  let tournament = null;
+
+  async function verify() {
+    sound.click();
+    const serverSeed = server.value.trim();
+    const entrants = ids.value.split(/[\s,]+/).filter(Boolean);
+    if (!serverSeed || entrants.length < 2) return void (out.textContent = "Fill in the seed and at least two entrants.");
+    const seeds = await drawSeeds(serverSeed, entrants);
+    const hashOk = hash.value.trim() ? (await sha256Hex(serverSeed)) === hash.value.trim() : null;
+    const nameOf = (id) => tournament?.entrants.find((e) => e.userId === id)?.name ?? id;
+    const shown = tournament?.bracket?.seeds.map((s) => s.userId);
+    fill(out,
+      h("ol", {}, seeds.map((id) => h("li", {}, nameOf(id)))),
+      hashOk === null ? null : h("div", {}, hashOk ? "✔ The seed matches the hash shown at sign-up." : "✖ The seed doesn't match that hash!"),
+      shown ? h("div", {}, shown.join() === seeds.join() ? "✔ Same seeding as the bracket." : "✖ A different seeding from the bracket!") : null);
+  }
+
+  const prefill = () => {
+    if (!pendingDraw) return;
+    tournament = pendingDraw;
+    pendingDraw = null;
+    server.value = tournament.serverSeed ?? "";
+    hash.value = tournament.serverHash;
+    ids.value = tournament.entrants.map((e) => e.userId).join(", ");
+    if (tournament.serverSeed) void verify();
+    else out.textContent = "The bracket isn't drawn yet, so its seed is still secret.";
+  };
+  window.addEventListener("pc:verify-backshot-draw", prefill);
+
+  const el = h("fieldset", { class: "kit" }, h("legend", {}, "Verify a Backshot Billiards tournament draw"),
+    h("div", { class: "row" }, "Server seed:", server),
+    h("div", { class: "row" }, "Its hash:", hash),
+    h("div", { class: "row" }, "Entrants (IDs):", ids),
+    h("div", { class: "bs-flexend" }, h("button", { class: "btn23", type: "button", onclick: verify }, "Verify")),
+    out);
+  prefill();
+  return { el, close: () => window.removeEventListener("pc:verify-backshot-draw", prefill) };
+}

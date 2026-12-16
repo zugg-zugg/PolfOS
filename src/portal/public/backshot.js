@@ -8,6 +8,7 @@ import * as sound from "./sounds.js";
 import { pocketName, rulesPanel } from "./backshot-rules.js";
 import { ballChip, drawBall, verifyBackshotMatch } from "./backshot-shared.js";
 import { createTableChat } from "./backshot-chat.js";
+import { createTournaments } from "./backshot-tourney.js";
 
 const num = (n) => Number(n).toLocaleString();
 /** How much wood shows around the cloth, in metres. */
@@ -30,7 +31,8 @@ const END_TEXT = {
   concede: (w, l) => `${l} conceded. ${w} wins.`,
   away: (w, l) => `${l} left the table. ${w} wins.`,
   "both-away": () => "Both players left the table: a draw. Everyone's chips went back.",
-  admin: () => "An admin called this match off: a draw. Everyone's chips went back.",
+  admin: (w) => (w ? `An admin sent ${w} through.` : "An admin called this match off: a draw. Everyone's chips went back."),
+  "no-show": (w, l, m) => (m.status === "void" ? `Nobody came to the table, so the higher seed, ${w}, goes through.` : `${l} didn't come to the table. ${w} goes through.`),
   "season-end": () => "The season ended, so this match was called off. Everyone's chips went back.",
   cancelled: () => "This table was closed before anyone joined.",
   expired: () => "Nobody joined in time, so this table closed. The chips went back.",
@@ -49,6 +51,7 @@ export function createBackshot({ os, onSignedOut }) {
   let anim = null; // { frames, events, played, start, duration, after }
   let shownShots = 0;
   let lastNote = "";
+  let toldAbout = null; // the tournament match the player was last told is ready
   let aim = { angle: 0, locked: false };
   let power = Number(localStorage.getItem("pc.backshot.power") ?? 50);
   let spin = { x: 0, y: 0 };
@@ -70,6 +73,7 @@ export function createBackshot({ os, onSignedOut }) {
       h("button", { type: "button", onclick: () => os.open("casino") }, "Lobby"),
       h("button", { type: "button", onclick: () => leaveTable() }, "Tables"),
       h("button", { type: "button", onclick: () => showRules() }, "Rules"),
+      h("button", { type: "button", onclick: () => showTourneys() }, "Tournaments"),
       h("button", { type: "button", onclick: () => os.open("casino-fair") }, "Fairness"),
       h("button", { type: "button", onclick: () => os.open("mixer") }, "Sound")),
     body,
@@ -90,6 +94,7 @@ export function createBackshot({ os, onSignedOut }) {
   const banner = h("div", { class: "bs-banner", hidden: true });
   const board = h("div", { class: "board bs-board" }, h("div", { class: "bs-fit" }, canvas), banner);
   const chat = createTableChat({ os, onSignedOut });
+  const tourneys = createTournaments({ os, onSignedOut, watch: (id) => watch(id), getInfo: () => info });
   const stakeEl = h("small");
   const stopWatchingButton = h("button", { class: "btn23", type: "button", onclick: () => leaveTable() }, "Stop watching");
   const tableView = h("div", { class: "bs-tableview" },
@@ -119,6 +124,17 @@ export function createBackshot({ os, onSignedOut }) {
       applyTheme(info.theme);
       balanceEl.textContent = num(info.balance);
       ratingEl.textContent = num(info.stats.rating);
+      if (info.match?.tournamentId && info.match.id !== match?.id && info.match.id !== toldAbout && info.match.status === "playing") {
+        // A tournament match just got its two players: one of them is you.
+        toldAbout = info.match.id;
+        sound.notify();
+        os.balloon("Backshot Billiards", `Your tournament match is ready! You have ${Math.round((info.match.showBy - Date.now()) / 60_000) || 1} minutes to come to the table.`, () => {
+          watching = false;
+          setMatch(info.match);
+          tab = "tables";
+          render();
+        });
+      }
       if (info.match && !watching) setMatch(info.match);
       else if (!info.match && match && !watching && (match.status === "open" || match.status === "playing")) {
         // Our match ended while we weren't looking: fetch its last state.
@@ -141,6 +157,10 @@ export function createBackshot({ os, onSignedOut }) {
     lobbyStream = new EventSource("/api/casino/backshot/events");
     lobbyStream.addEventListener("tables", () => {
       if (!match || match.status !== "playing") reload();
+    });
+    lobbyStream.addEventListener("tournaments", () => {
+      if (tab === "tourneys" && body.querySelector(".bs-lobby")) void tourneys.refresh();
+      reload();
     });
   }
 
@@ -377,6 +397,13 @@ export function createBackshot({ os, onSignedOut }) {
     void load();
   }
 
+  /** The tournaments, over the table if there is one, like the rules. */
+  function showTourneys() {
+    tab = "tourneys";
+    sound.click();
+    renderLobby(true);
+  }
+
   /** The rules, over the table if there is one: the match keeps running, and the Tables tab goes back to it. */
   function showRules() {
     tab = "rules";
@@ -386,7 +413,7 @@ export function createBackshot({ os, onSignedOut }) {
 
   // ================================================================ the table: helpers
 
-  const myTurn = () => Boolean(match && match.status === "playing" && match.you !== null && match.rack && match.rack.turn === match.you && !anim);
+  const myTurn = () => Boolean(match && match.status === "playing" && !match.showBy && match.you !== null && match.rack && match.rack.turn === match.you && !anim);
   const cueBall = () => match?.rack?.balls.find((b) => b.id === 0 && !b.potted) ?? null;
   const T = () => info.table;
   const R = () => T().ballRadius;
@@ -763,8 +790,8 @@ export function createBackshot({ os, onSignedOut }) {
 
   function render() {
     if (closed || !info) return;
-    // A match with a rack is on the table (being played, watched, or just over) unless the Rules tab is up.
-    if (match?.rack && match.status !== "open" && tab !== "rules") renderTable();
+    // A match with a rack is on the table (being played, watched, or just over) unless the rules or tournaments are up.
+    if (match?.rack && match.status !== "open" && tab !== "rules" && tab !== "tourneys") renderTable();
     else renderLobby();
   }
 
@@ -786,7 +813,7 @@ export function createBackshot({ os, onSignedOut }) {
       plates[seat].classList.toggle("on", turn);
     }
 
-    const stake = m.amount ? (m.wager === "ball" ? `${num(m.amount)} chips a ball` : `${num(m.amount)} chips each, winner takes all`) : "Friendly: no chips";
+    const stake = m.tournamentId ? "Tournament match" : m.amount ? (m.wager === "ball" ? `${num(m.amount)} chips a ball` : `${num(m.amount)} chips each, winner takes all`) : "Friendly: no chips";
     const mine = myTurn();
     const onEight = mine && m.rack.onEight[me] && !m.rack.breakShot;
     if (!live) hint.textContent = "";
@@ -794,6 +821,7 @@ export function createBackshot({ os, onSignedOut }) {
     else if (mine && placing) hint.textContent = m.rack.ballInHand === "kitchen" ? "Ball in hand: click behind the line to place the cue ball." : "Ball in hand: click anywhere to place the cue ball.";
     else if (mine && onEight) hint.textContent = called === null ? "All your balls are down. Click a pocket to call the 8." : `8 ball, ${pocketName(called)} pocket. Aim and shoot!`;
     else if (mine) hint.textContent = aim.locked ? "Aim locked. Set power and spin, then Shoot (or press Space). Click the table to aim again." : "Move the pointer to aim and click to lock it. Arrow keys fine-tune.";
+    else if (m.showBy) hint.textContent = me === null ? "Waiting for both players to come to the table." : `Waiting for ${nameOf(m, me === 0 ? 1 : 0)} to come to the table. If they don't, you go through.`;
     else if (me !== null) hint.textContent = `${nameOf(m, m.rack.turn)} is shooting.`;
     else hint.textContent = `Watching ${nameOf(m, 0)} vs ${nameOf(m, 1)}.`;
 
@@ -806,14 +834,16 @@ export function createBackshot({ os, onSignedOut }) {
 
     if (!live && m.status !== "open") {
       const w = m.winner ? (m.winner === m.players[0].userId ? 0 : 1) : null;
-      const text = END_TEXT[m.endReason]?.(w === null ? "" : nameOf(m, w), w === null ? "" : nameOf(m, w === 0 ? 1 : 0)) ?? "Match over.";
+      const text = END_TEXT[m.endReason]?.(w === null ? "" : nameOf(m, w), w === null ? "" : nameOf(m, w === 0 ? 1 : 0), m) ?? "Match over.";
       const net = me !== null ? (m.pays[me] ?? 0) - m.holds[me] : null;
       fill(banner,
         h("div", { class: "bs-result" }, text),
         net !== null && m.amount ? h("div", { class: net >= 0 ? "bs-up" : "bs-down" }, net >= 0 ? `+${num(net)} chips` : `${num(net)} chips`) : null,
         h("div", { class: "bs-flexend" },
           m.serverSeed ? h("button", { class: "btn23", type: "button", onclick: () => verifyBackshotMatch(os, m) }, "Check fairness") : null,
-          h("button", { class: "btn23", type: "button", onclick: () => leaveTable() }, "Back to tables")));
+          m.tournamentId
+            ? h("button", { class: "btn23", type: "button", onclick: () => { leaveTable(); tab = "tourneys"; tourneys.show(m.tournamentId); render(); } }, "Back to the bracket")
+            : h("button", { class: "btn23", type: "button", onclick: () => leaveTable() }, "Back to tables")));
       banner.hidden = false;
     } else banner.hidden = true;
 
@@ -829,6 +859,13 @@ export function createBackshot({ os, onSignedOut }) {
   }
 
   function updateClock() {
+    if (match?.status === "playing" && match.showBy) {
+      // A tournament match waiting for its players: minutes and seconds left to show up.
+      const left = Math.max(0, Math.ceil((match.showBy - Date.now()) / 1000));
+      clockEl.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+      clockEl.classList.toggle("low", left <= 60);
+      return;
+    }
     if (!match || match.status !== "playing" || !match.deadline) {
       clockEl.textContent = "--";
       clockEl.classList.remove("low");
@@ -879,7 +916,7 @@ export function createBackshot({ os, onSignedOut }) {
       return;
     }
     lobbyTab = tab;
-    const tabs = [["tables", "Tables"], ["watch", "Watch"], ["leaderboard", "Leaderboard"], ["stats", "My Stats"], ["rules", "Rules"]];
+    const tabs = [["tables", "Tables"], ["watch", "Watch"], ["tourneys", "Tournaments"], ["leaderboard", "Leaderboard"], ["stats", "My Stats"], ["rules", "Rules"]];
     const nav = h("div", { class: "bs-tabs", role: "tablist" },
       tabs.map(([id, label]) => h("button", { type: "button", class: tab === id ? "on" : "", role: "tab", "aria-selected": String(tab === id), onclick: () => { tab = id; sound.click(); render(); } }, label)));
     const pane = h("div", { class: "bs-pane" });
@@ -890,6 +927,10 @@ export function createBackshot({ os, onSignedOut }) {
         fill(lobbyLive, tablesPane());
         fill(pane, lobbyLive);
       } else if (tab === "watch") fill(pane, watchPane(await api("/api/casino/backshot/live")));
+      else if (tab === "tourneys") {
+        fill(pane, tourneys.el);
+        await tourneys.refresh();
+      }
       else if (tab === "leaderboard") fill(pane, leaderboardPane(await api("/api/casino/backshot/leaderboard?limit=50")));
       else if (tab === "stats") fill(pane, statsPane(await api("/api/casino/backshot/stats")));
       else fill(pane, rulesPanel(info));
@@ -927,7 +968,7 @@ export function createBackshot({ os, onSignedOut }) {
   }
 
   const describe = (t) =>
-    t.amount === 0 ? "Friendly" : t.wager === "ball" ? `${num(t.amount)} a ball` : `${num(t.amount)} winner takes all`;
+    t.tournamentId ? "Tournament" : t.amount === 0 ? "Friendly" : t.wager === "ball" ? `${num(t.amount)} a ball` : `${num(t.amount)} winner takes all`;
 
   function watchPane(live) {
     return live.length

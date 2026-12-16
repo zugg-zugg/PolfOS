@@ -402,6 +402,38 @@ CREATE TABLE backshot_chat_timeouts (
   by TEXT NOT NULL,
   at INTEGER NOT NULL
 );
+`,  // 12: Backshot Billiards tournaments. Admins create them; players sign up (paying the
+  // entry fee, ledger kind backshot_entry, if there is one); the bracket is drawn from the
+  // tournament's server seed when it starts and kept as JSON. Prizes are backshot_prize.
+  // Tournament matches wait for their players (show_by) before the shot clock starts.
+  `
+CREATE TABLE backshot_tournaments (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL,
+  funding TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  max_players INTEGER NOT NULL,
+  split TEXT,
+  server_seed TEXT NOT NULL,
+  server_hash TEXT NOT NULL,
+  season_id INTEGER,
+  bracket TEXT,
+  result TEXT,
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  ended_at INTEGER,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE backshot_tournament_entries (
+  tournament_id TEXT NOT NULL REFERENCES backshot_tournaments (id),
+  user_id TEXT NOT NULL,
+  fee INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (tournament_id, user_id)
+);
+ALTER TABLE backshot_matches ADD COLUMN show_by INTEGER;
 `,
 ];
 
@@ -500,7 +532,7 @@ export interface CasinoEvent {
   data: Record<string, unknown>;
 }
 
-export type LedgerKind = "grant" | "bet" | "payout" | "bonus" | "daily" | "freespin" | "season" | "adjust" | "bustin_give" | "bustin_get" | "backshot_hold" | "backshot_pay";
+export type LedgerKind = "grant" | "bet" | "payout" | "bonus" | "daily" | "freespin" | "season" | "adjust" | "bustin_give" | "bustin_get" | "backshot_hold" | "backshot_pay" | "backshot_entry" | "backshot_prize";
 
 export class CasinoStore {
   readonly #db: Database.Database;

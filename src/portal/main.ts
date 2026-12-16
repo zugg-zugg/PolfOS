@@ -11,6 +11,7 @@ import { BlackjackGame } from "../casino/blackjack-game.ts";
 import { BackshotChat } from "../casino/backshot-chat.ts";
 import { BackshotGame } from "../casino/backshot-game.ts";
 import { BackshotStats } from "../casino/backshot-stats.ts";
+import { BackshotTournaments } from "../casino/backshot-tournament.ts";
 import { MinesGame } from "../casino/mines-game.ts";
 import { securityFromEnv } from "../web/security.ts";
 import { Discord } from "./discord.ts";
@@ -121,6 +122,8 @@ const backshot = new BackshotGame({ store: casinoStore, casino, stats: backshotS
 backshot.startClock();
 const backshotChat = new BackshotChat({ store: casinoStore, game: backshot, log });
 backshotChat.start();
+const backshotTournaments = new BackshotTournaments({ store: casinoStore, casino, game: backshot, stats: backshotStats, log });
+backshotTournaments.startClock();
 const backshotStreams = new BackshotStreams(backshot, async (cookie) => (await viewers.check(cookie)) !== undefined);
 const chat = new BustinChat({ bustin, money, log, recheck: async (cookie) => (await viewers.check(cookie)) !== undefined });
 const emotes = new BustinEmotes({ bustin, money, dir: env("BUSTIN_EMOTE_DIR", "/data/bustin/emotes") });
@@ -142,7 +145,7 @@ const server = createPortalServer({
   mines,
   blackjack,
   bustin: { bustin, money, chat, emotes, rtmpUrl: c.rtmpUrl },
-  backshot: { game: backshot, stats: backshotStats, streams: backshotStreams, chat: backshotChat },
+  backshot: { game: backshot, stats: backshotStats, streams: backshotStreams, chat: backshotChat, tournaments: backshotTournaments },
   // Read-only, and only listed: the Control Panel searches it to build playlists.
   library: existsSync(mediaDir()) ? new Library(mediaDir(), () => store.libraryRoots()) : undefined,
 });

@@ -31,7 +31,16 @@ export async function backshotAdminSection({ load, act }) {
     if (!confirm(`Call off ${m.players[0]?.name ?? "?"} vs ${m.players[1]?.name ?? "(nobody yet)"}? Everyone's chips go back${m.status === "playing" ? " and it counts as a draw" : ""}.`)) return;
     void act("/api/admin/casino/backshot/void", { id: m.id }, "Match called off. Chips went back.");
   };
-  const wager = (m) => (m.amount === 0 ? "Friendly" : m.wager === "ball" ? `${n(m.amount)} a ball` : `${n(m.amount)} winner takes all`);
+  const wager = (m) => (m.tournamentId ? "Tournament" : m.amount === 0 ? "Friendly" : m.wager === "ball" ? `${n(m.amount)} a ball` : `${n(m.amount)} winner takes all`);
+  const award = (m, seat) => {
+    const name = m.players[seat]?.name ?? "?";
+    if (!confirm(`Send ${name} through? The match ends now, unrated.`)) return;
+    void act("/api/admin/casino/backshot/award", { id: m.id, seat }, `${name} goes through.`);
+  };
+  const actions = (m) => m.tournamentId
+    ? [h("button", { class: "btn", type: "button", onclick: () => award(m, 0) }, `${m.players[0]?.name ?? "A"} wins`), " ",
+      h("button", { class: "btn", type: "button", onclick: () => award(m, 1) }, `${m.players[1]?.name ?? "B"} wins`)]
+    : h("button", { class: "btn", type: "button", onclick: () => callOff(m) }, "Call off");
   const rows = [...b.live, ...b.tables];
 
   return h("fieldset", { class: "group" }, h("legend", {}, "Backshot Billiards"),
@@ -57,6 +66,69 @@ export async function backshotAdminSection({ load, act }) {
           h("td", {}, `${m.players[0]?.name ?? "?"} vs ${m.players[1]?.name ?? "(nobody yet)"}`),
           h("td", {}, wager(m)),
           h("td", {}, String(m.shots)),
-          h("td", {}, h("button", { class: "btn", type: "button", onclick: () => callOff(m) }, "Call off")))))
-      : h("div", { class: "muted" }, "No tables open and no matches being played."));
+          h("td", {}, actions(m)))))
+      : h("div", { class: "muted" }, "No tables open and no matches being played."),
+    tournamentSection(b, { act, n }));
+}
+
+/** Setting tournaments up, starting them and calling them off. */
+function tournamentSection(b, { act, n }) {
+  const name = h("input", { type: "text", maxlength: 60, placeholder: "Friday Night 8-Ball", "aria-label": "Tournament name", style: "width:220px" });
+  const funding = h("select", { "aria-label": "Who pays the prizes" }, h("option", { value: "house" }, "The house pays the prizes"), h("option", { value: "entry" }, "Players pay an entry fee"));
+  const amount = h("input", { type: "number", min: 0, step: 1, value: 10000, "aria-label": "Chips", style: "width:110px" });
+  const amountLabel = h("span", {}, "Prize pool:");
+  const maxPlayers = h("input", { type: "number", min: 2, max: b.maxPlayers, step: 1, value: 16, "aria-label": "Most players", style: "width:60px" });
+  const custom = h("input", { type: "checkbox", "aria-label": "Set my own prize split" });
+  const shares = [50, 30, 20, 0].map((v, i) => h("input", { type: "number", min: 0, max: 100, step: 0.01, value: v, disabled: true, "aria-label": `Share for place ${i + 1}, in percent`, style: "width:60px" }));
+  funding.addEventListener("change", () => {
+    amountLabel.textContent = funding.value === "house" ? "Prize pool:" : "Entry fee:";
+  });
+  custom.addEventListener("change", () => {
+    for (const x of shares) x.disabled = !custom.checked;
+  });
+  const splitText = b.prizeSplits.map((x) => `${x.minPlayers}${x.maxPlayers ? `–${x.maxPlayers}` : "+"} players: ${x.sharesBp.map((bp) => bp / 100).join("/")} %`).join("; ");
+
+  const create = () => {
+    const bp = shares.map((x) => Math.round(Number(x.value) * 100)).filter((x) => x > 0);
+    if (custom.checked && bp.reduce((a, c) => a + c, 0) !== 10_000) return alert("The shares have to add up to 100 %.");
+    void act("/api/admin/casino/backshot/tournament/create", {
+      name: name.value,
+      funding: funding.value,
+      amount: Math.floor(Number(amount.value) || 0),
+      maxPlayers: Math.floor(Number(maxPlayers.value) || 0),
+      splitBp: custom.checked ? bp : null,
+    }, "Tournament set up. Players can sign up now.");
+  };
+  const start = (t) => {
+    if (!confirm(`Start ${t.name} with ${t.entrants.length} players? Sign-ups close and the bracket is drawn.`)) return;
+    void act("/api/admin/casino/backshot/tournament/start", { id: t.id }, `${t.name} has started.`);
+  };
+  const cancel = (t) => {
+    if (!confirm(`Call off ${t.name}? Matches being played end with nobody going through${t.entryFee ? ", and every entry fee goes back" : ""}.`)) return;
+    void act("/api/admin/casino/backshot/tournament/cancel", { id: t.id }, `${t.name} is called off.`);
+  };
+  const on = b.tournaments.filter((t) => t.status === "signup" || t.status === "running");
+
+  return h("fieldset", { class: "group" }, h("legend", {}, "Backshot tournaments"),
+    h("div", { class: "im-row cp-left" }, h("label", { class: "cp-setting" }, "Name: ", name), funding),
+    h("div", { class: "im-row cp-left" },
+      h("label", { class: "cp-setting" }, amountLabel, " ", amount, " chips"),
+      h("label", { class: "cp-setting" }, "Most players: ", maxPlayers)),
+    h("div", { class: "im-row cp-left" },
+      h("label", { class: "cp-setting" }, custom, " My own prize split:"),
+      shares.map((x, i) => h("label", { class: "cp-setting" }, ` ${["1st", "2nd", "3rd", "4th"][i]} `, x, " %"))),
+    h("div", { class: "muted" }, `Without your own split it depends on entrants: ${splitText}. Single elimination, one rack a match, and the semi-final losers play off for 3rd.`),
+    h("div", { class: "im-row cp-left" }, h("button", { class: "btn primary", type: "button", onclick: create }, "Set up tournament")),
+    on.length
+      ? h("table", { class: "cp-table" },
+        h("tr", {}, ["Tournament", "Status", "Players", "Prize pool", ""].map((x) => h("th", {}, x))),
+        on.map((t) => h("tr", {},
+          h("td", {}, t.name),
+          h("td", {}, t.status === "signup" ? "Taking sign-ups" : "Being played"),
+          h("td", {}, `${t.entrants.length} / ${t.maxPlayers}`),
+          h("td", {}, `${n(t.pool)}${t.entryFee ? ` (${n(t.entryFee)} each)` : " (house)"}`),
+          h("td", {},
+            t.status === "signup" ? h("button", { class: "btn primary", type: "button", disabled: t.entrants.length < 2, onclick: () => start(t) }, "Start") : null, " ",
+            h("button", { class: "btn", type: "button", onclick: () => cancel(t) }, "Call off")))))
+      : h("div", { class: "muted" }, "No tournaments taking sign-ups or being played."));
 }

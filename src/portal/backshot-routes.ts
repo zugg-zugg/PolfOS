@@ -4,6 +4,7 @@ import { type BackshotChat, CHAT_MAX, CHAT_TIMEOUTS_S } from "../casino/backshot
 import { BACKSHOT_SETTINGS, type BackshotGame, type MatchView, type TableEvent } from "../casino/backshot-game.ts";
 import type { Seat } from "../casino/backshot-rules.ts";
 import type { BackshotStats } from "../casino/backshot-stats.ts";
+import { type BackshotTournaments, MAX_PLACES, MAX_PLAYERS, MIN_PLAYERS, PRIZE_SPLITS } from "../casino/backshot-tournament.ts";
 import { CasinoError } from "../casino/casino.ts";
 import type { Store } from "../core/store.ts";
 import { HttpError, type PortalHandler, parse, readJson } from "./server.ts";
@@ -26,6 +27,14 @@ const Bodies = {
   say: z.object({ id: matchId, text: z.string().max(2000) }),
   deleteLine: z.object({ messageId: z.int().positive() }),
   timeout: z.object({ userId: z.string().regex(/^\d{1,25}$/), seconds: z.int().min(0) }),
+  award: z.object({ id: matchId, seat: z.union([z.literal(0), z.literal(1)]) }),
+  create: z.object({
+    name: z.string().max(200),
+    funding: z.enum(["house", "entry"]),
+    amount: z.int().min(0),
+    maxPlayers: z.int().min(MIN_PLAYERS).max(MAX_PLAYERS),
+    splitBp: z.array(z.int().positive()).min(1).max(MAX_PLACES).nullable(),
+  }),
 };
 
 const STREAMS_PER_USER = 6;
@@ -64,7 +73,9 @@ export class BackshotStreams {
     this.#streams.add(stream);
     const playing = view !== null && view.you !== null;
     if (playing) this.#game.present(viewer.userId, true);
-    if (view) res.write(`event: match\ndata: ${JSON.stringify({ type: "match", match: view })}\n\n`);
+    // Arriving can change the match (a tournament match starts once both players are here),
+    // so the first state sent is read after that, not before.
+    if (view) res.write(`event: match\ndata: ${JSON.stringify({ type: "match", match: this.#game.match(view.id, viewer.userId) })}\n\n`);
 
     const cookie = req.headers.cookie;
     const recheck = this.#recheck
@@ -138,12 +149,13 @@ export function backshotRoutes(o: {
   stats: BackshotStats;
   streams: BackshotStreams;
   chat: BackshotChat;
+  tournaments: BackshotTournaments;
   store: Store;
   headers: Record<string, string>;
   now: () => number;
   streaming: unknown;
 }): Record<string, PortalHandler> {
-  const { backshot: game, stats, chat } = o;
+  const { backshot: game, stats, chat, tournaments } = o;
   game.onFlag((f) => {
     o.store.logAdmin("system", "Backshot Billiards", "backshot chip dumping flag", JSON.stringify(f), o.now());
   });
@@ -180,6 +192,16 @@ export function backshotRoutes(o: {
       return game.shoot(viewer.userId, id, shot, calledPocket ?? null);
     },
 
+    // ---- tournaments ----
+
+    "GET /api/casino/backshot/tournaments": ({ viewer }) => ({
+      tournaments: tournaments.list(viewer.userId),
+      prizeSplits: PRIZE_SPLITS,
+    }),
+    "GET /api/casino/backshot/tournament": ({ url, viewer }) => tournaments.view(parse(matchId, url.searchParams.get("id")), viewer.userId),
+    "POST /api/casino/backshot/tournament/signup": async ({ req, viewer }) => tournaments.signup(viewer.userId, parse(Bodies.id, await readJson(req)).id),
+    "POST /api/casino/backshot/tournament/withdraw": async ({ req, viewer }) => tournaments.withdraw(viewer.userId, parse(Bodies.id, await readJson(req)).id),
+
     // ---- table chat ----
 
     "GET /api/casino/backshot/chat": ({ url, viewer }) => ({
@@ -210,12 +232,41 @@ export function backshotRoutes(o: {
       return done;
     },
 
+    "POST /api/admin/casino/backshot/tournament/create": async ({ req, viewer }) => {
+      const input = parse(Bodies.create, await readJson(req));
+      const t = tournaments.create(viewer.userId, input);
+      o.store.logAdmin(viewer.userId, viewer.name, "backshot tournament create", JSON.stringify({ id: t.id, ...input }), o.now());
+      return t;
+    },
+    "POST /api/admin/casino/backshot/tournament/start": async ({ req, viewer }) => {
+      const { id } = parse(Bodies.id, await readJson(req));
+      const t = tournaments.start(viewer.userId, id);
+      o.store.logAdmin(viewer.userId, viewer.name, "backshot tournament start", JSON.stringify({ id, name: t.name, entrants: t.entrants.length }), o.now());
+      return t;
+    },
+    "POST /api/admin/casino/backshot/tournament/cancel": async ({ req, viewer }) => {
+      const { id } = parse(Bodies.id, await readJson(req));
+      const t = tournaments.cancel(viewer.userId, id);
+      o.store.logAdmin(viewer.userId, viewer.name, "backshot tournament cancel", JSON.stringify({ id, name: t.name }), o.now());
+      return t;
+    },
+    "POST /api/admin/casino/backshot/award": async ({ req, viewer }) => {
+      const { id, seat } = parse(Bodies.award, await readJson(req));
+      const m = game.adminAward(viewer.userId, id, seat);
+      o.store.logAdmin(viewer.userId, viewer.name, "backshot award match", JSON.stringify({ id, tournamentId: m.tournamentId, winner: m.winner }), o.now());
+      return m;
+    },
+
     "GET /api/admin/casino/backshot": () => ({
       settings: game.settings(),
       defaults: Object.fromEntries(Object.entries(BACKSHOT_SETTINGS).map(([k, v]) => [k, v.default])),
       limits: BACKSHOT_SETTINGS,
       tables: game.tables(),
       live: game.live(),
+      tournaments: tournaments.list(null),
+      prizeSplits: PRIZE_SPLITS,
+      maxPlayers: MAX_PLAYERS,
+      maxPlaces: MAX_PLACES,
     }),
 
     "POST /api/admin/casino/backshot/settings": async ({ req, viewer }) => {

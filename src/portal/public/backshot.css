@@ -83,6 +83,38 @@
 .pc.backshot .bs-stat b { color: var(--gold); font: bold 18px "Courier New", monospace; }
 .pc.backshot .bs-stat small { color: #ccc; }
 
+/* ---- tournaments ---- */
+.pc.backshot .bs-thead { gap: 10px; margin-bottom: 6px; }
+.pc.backshot .bs-thead h3 { margin: 0; flex: 1; font-size: 16px; }
+.pc.backshot .bs-tstatus { padding: 2px 8px; border: 1px solid #000; font-weight: bold; background: #ddd; }
+.pc.backshot .bs-tstatus.signup { background: #fff6c0; }
+.pc.backshot .bs-tstatus.running { background: #2f962f; color: #fff; }
+.pc.backshot .bs-tstatus.done { background: var(--navy); color: var(--gold); }
+.pc.backshot .bs-tinfo { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 10px; align-items: start; }
+.pc.backshot .bs-tinfo p { margin: 0 0 6px; }
+.pc.backshot .bs-results { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+.pc.backshot .bs-place { padding: 4px 10px; border: 2px solid; border-color: #fff #808080 #808080 #fff; background: linear-gradient(#fff, #e7e3d0); }
+.pc.backshot .bs-place.p1 { background: linear-gradient(#fff6c0, #f3d75a); }
+.pc.backshot .bs-place.p2 { background: linear-gradient(#fff, #d8d8d8); }
+.pc.backshot .bs-place.p3 { background: linear-gradient(#fbe3cc, #d9995c); }
+.pc.backshot .bs-place small { color: #0a6a0a; font-weight: bold; }
+.pc.backshot .bs-entrants { columns: 3; margin: 4px 0; }
+.pc.backshot .bs-bracket { display: flex; gap: 14px; overflow-x: auto; padding: 8px; margin: 8px 0; background: var(--bs-felt-dark); border: 2px solid var(--bs-rail); }
+.pc.backshot .bs-round { display: flex; flex-direction: column; min-width: 150px; }
+.pc.backshot .bs-rname { color: var(--gold); font: bold 11px Verdana; text-align: center; margin: 2px 0 6px; text-transform: uppercase; letter-spacing: 1px; }
+.pc.backshot .bs-rmatches { flex: 1; display: flex; flex-direction: column; justify-content: space-around; gap: 8px; }
+.pc.backshot .bs-match { background: #fff; border: 1px solid #000; box-shadow: 2px 2px 0 #0006; }
+.pc.backshot .bs-match.live { outline: 2px solid #3f3; }
+.pc.backshot .bs-match.mine { outline: 2px solid var(--gold); }
+.pc.backshot .bs-match .btn23, .pc.backshot .bs-match > small { display: block; width: 100%; text-align: center; color: #666; }
+.pc.backshot .bs-slot { padding: 2px 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc.backshot .bs-slot + .bs-slot { border-top: 1px solid #ccc; }
+.pc.backshot .bs-slot small { display: inline-block; min-width: 14px; color: #888; }
+.pc.backshot .bs-slot.won { font-weight: bold; background: #eaffea; }
+.pc.backshot .bs-slot.lost { color: #999; text-decoration: line-through; }
+.pc.backshot .bs-slot.tbd { color: #aaa; font-style: italic; }
+.pc.backshot .bs-trules summary { cursor: pointer; color: var(--link); font: bold 14px "Trebuchet MS"; margin: 8px 0; }
+
 /* The rules: the desktop's Help app makes .help a two-column grid, so put it back to plain flow. */
 .pc .backshot-rules { display: block; height: auto; }
 
@@ -100,4 +132,6 @@ body[data-casino-theme="christmas"] .pc.backshot .bs-logo { border-color: #fff; 
 body[data-casino-theme="christmas"] .pc.backshot .bs-banner { background: #8a1410; border-color: #fff; }
 body[data-casino-theme="christmas"] .pc.backshot .bs-tabs button.on { background: #0f6a2b; }
 body[data-casino-theme="christmas"] .pc.backshot .bs-line b.bs-p0 { color: #0f6a2b; }
+body[data-casino-theme="christmas"] .pc.backshot .bs-tstatus.running { background: #0f6a2b; }
+body[data-casino-theme="christmas"] .pc.backshot .bs-tstatus.done { background: #8a1410; color: #fff; }
 body[data-casino-theme="christmas"] .pc.backshot .bs-line b.bs-p1 { color: #b3201b; }
