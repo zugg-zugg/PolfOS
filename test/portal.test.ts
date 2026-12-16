@@ -16,6 +16,10 @@ import { BlackjackGame } from "../src/casino/blackjack-game.ts";
 import { MinesGame } from "../src/casino/mines-game.ts";
 import { Discord } from "../src/portal/discord.ts";
 import { createPortalServer, STREAM_TOKEN_TTL_S } from "../src/portal/server.ts";
+import { Bustin, type RelayPath } from "../src/bustin/bustin.ts";
+import { BustinChat } from "../src/bustin/chat.ts";
+import { BustinEmotes } from "../src/bustin/emotes.ts";
+import { BustinMoney } from "../src/bustin/money.ts";
 import { RECHECK_MS, Viewers } from "../src/portal/viewers.ts";
 import { log, tempDir } from "./helpers.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -143,6 +147,13 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[], wit
   const casino = casinoStore && new Casino({ store: casinoStore, log, now: () => clock.now });
   const mines = casinoStore && casino && new MinesGame({ store: casinoStore, casino, log, now: () => clock.now });
   const blackjack = casinoStore && casino && new BlackjackGame({ store: casinoStore, casino, log, now: () => clock.now });
+  // Bustin.tv rides on the casino. The fake relay reports whatever relayPaths holds.
+  const relayPaths: RelayPath[] = [];
+  const bustin = casinoStore && casino && new Bustin({ casino, casinoStore, log, now: () => clock.now, relay: { paths: async () => relayPaths, kick: async () => {} } });
+  const money = bustin && casinoStore && new BustinMoney({ bustin, casinoStore, now: () => clock.now });
+  const chat = bustin && money && new BustinChat({ bustin, money, log, now: () => clock.now });
+  const emotes = bustin && money && new BustinEmotes({ bustin, money, dir: join(dir, "emotes"), now: () => clock.now });
+  if (chat && emotes) chat.setEmotes(emotes.lookup);
   const server = createPortalServer({
     store,
     discord,
@@ -157,6 +168,7 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[], wit
     casino,
     mines,
     blackjack,
+    bustin: bustin && money && chat && emotes ? { bustin, money, chat, emotes, rtmpUrl: "rtmp://relay.example.test/bustin" } : undefined,
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   cleanup.push(() => {
@@ -197,7 +209,7 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[], wit
     return back.cookies.find((c) => c.startsWith("pwtv_session="))!.split(";")[0]!;
   }
 
-  return { store, dbFile, clock, key, call, login, base, discord: discordFake };
+  return { store, dbFile, clock, key, call, login, base, discord: discordFake, bustin, relayPaths };
 }
 
 const user = (id: string, roles = [ROLE], member = true): FakeUser => ({ id, name: `User ${id}`, roles, member });
@@ -943,4 +955,84 @@ test("Dice on the portal: bets settle on the server, and its settings are admin-
   assert.ok(events.some((e: any) => e.type === "bet.settled" && e.data.game === "dice" && e.data.requestId === "r-1" && e.data.ip));
   assert.ok(events.some((e: any) => e.type === "bet.rejected" && e.data.reason === "disabled"));
   assert.ok(events.some((e: any) => e.type === "settings.diceMaxBet" && e.userId === "500000000000000005"));
+});
+
+test("Bustin.tv: a channel, its stream token, chat, chips, emotes and the admin routes", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, key, bustin, relayPaths, base } = await start(t, ADMIN, undefined, true);
+  const streamer = await login(user("400000000000000004"));
+  const viewer = await login(user("500000000000000005"));
+  const admin = await login(user("600000000000000006", [ROLE, ADMIN]));
+  const post = (path: string, cookie: string, body: unknown = {}) => call(path, { method: "POST", cookie, body });
+
+  assert.equal((await call("/api/bustin/dashboard", { cookie: streamer })).json.channel, null);
+  const made = (await post("/api/bustin/channel/create", streamer, { name: "Zug", title: "Hello", category: "Casino" })).json;
+  assert.equal(made.name, "zug");
+  assert.match(made.streamKey, /^zug\?key=/);
+  const dash = (await call("/api/bustin/dashboard", { cookie: streamer })).json;
+  assert.equal(dash.rtmpUrl, "rtmp://relay.example.test/bustin");
+  assert.equal(dash.channel.title, "Hello");
+  assert.equal(JSON.stringify(dash).includes(made.streamKey.split("=")[1]), false, "the key is shown once, at creation");
+
+  const page = (await call("/api/bustin/channel?name=zug", { cookie: viewer })).json;
+  assert.deepEqual([page.live, page.owner, page.canModerate, page.sub.price], [false, false, false, 5000]);
+  assert.equal((await call("/api/bustin/channel?name=nobody", { cookie: viewer })).status, 404);
+
+  const stream = (await call("/api/bustin/stream?name=zug", { cookie: viewer })).json;
+  assert.equal(stream.url, "https://relay.example.test:8443/bustin/zug/index.m3u8");
+  const { verifyRelayToken } = await import("../src/core/jwt.ts");
+  assert.deepEqual(verifyRelayToken(key, stream.token)?.permissions, [{ action: "read", path: "bustin/zug" }]);
+
+  relayPaths.push({ name: "bustin/zug", ready: true, source: { type: "rtmpConn", id: "c" }, tracks: ["H264"], bytesReceived: 0 });
+  await bustin!.poll();
+  assert.equal((await post("/api/bustin/watching", viewer, { channel: "zug" })).json.viewers, 1);
+  const home = (await call("/api/bustin/home", { cookie: viewer })).json;
+  assert.deepEqual(home.live.map((c: { name: string; viewers: number }) => [c.name, c.viewers]), [["zug", 1]]);
+
+  assert.equal((await post("/api/bustin/chat/say", viewer, { channel: "zug", body: "hi!" })).json.body, "hi!");
+  assert.equal((await call("/api/bustin/chat?channel=zug", { cookie: viewer })).json.at(-1).body, "hi!");
+  assert.equal((await post("/api/bustin/chat/modes", viewer, { channel: "zug", slowS: 10 })).status, 403);
+  assert.equal((await post("/api/bustin/chat/modes", streamer, { channel: "zug", slowS: 10 })).json.slowS, 10);
+
+  await call("/api/casino/enter", { method: "POST", cookie: viewer });
+  const gave = await post("/api/bustin/donate", viewer, { channel: "zug", amount: 1000, message: "busted" });
+  assert.equal(gave.status, 200);
+  assert.equal(gave.json.balance, 19_000);
+  assert.equal((await post("/api/bustin/donate", streamer, { channel: "zug", amount: 1000 })).status, 400, "not to yourself");
+  assert.equal((await post("/api/bustin/subscribe", viewer, { channel: "zug" })).json.sub.price, 5000);
+
+  await post("/api/bustin/channel/edit", streamer, { emotePrefix: "zug" });
+  const pngBytes = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(pngBytes);
+  pngBytes.write("IHDR", 12, "ascii");
+  pngBytes.writeUInt32BE(28, 16);
+  pngBytes.writeUInt32BE(28, 20);
+  const up = (await post("/api/bustin/emote/upload", streamer, { name: "Lol", tier: "free", data: pngBytes.toString("base64") })).json;
+  assert.equal(up.code, "zugLol");
+  const img = await fetch(`${base}/bustin/emote/${up.id}`);
+  assert.equal(img.headers.get("content-type"), "image/png");
+  assert.equal((await fetch(`${base}/bustin/emote/999`)).status, 404);
+  assert.equal((await post("/api/bustin/emote/report", viewer, { id: up.id, reason: "meh" })).status, 200);
+
+  assert.equal((await fetch(`${base}/bustin/overlay/events?key=wrong`)).status, 404);
+
+  assert.equal((await call("/api/admin/bustin", { cookie: viewer })).status, 403);
+  const panel = (await call("/api/admin/bustin", { cookie: admin })).json;
+  assert.equal(panel.live[0].name, "zug");
+  assert.equal(panel.reportedEmotes[0].code, "zugLol");
+  assert.equal((await post("/api/admin/bustin/settings", admin, { bustinMaxLive: 3 })).json.bustinMaxLive, 3);
+  const log = (await call("/api/admin/bustin/chat-log?channel=zug&q=hi", { cookie: admin })).json;
+  assert.equal(log[0].body, "hi!");
+  const newest = (await call("/api/admin/bustin/events", { cookie: admin })).json as { id: number }[];
+  assert.ok(newest.length > 1 && newest[0]!.id > newest[1]!.id, "the newest come first");
+  const older = (await call(`/api/admin/bustin/events?before=${newest[0]!.id}`, { cookie: admin })).json as { id: number }[];
+  assert.equal(older[0]!.id, newest[1]!.id);
+  const events = (await call("/api/admin/bustin/events?after=0", { cookie: admin })).json.map((e: { type: string }) => e.type);
+  for (const type of ["bustin.channel.create", "bustin.stream.start", "bustin.chat.message", "bustin.donation", "bustin.sub", "bustin.emote.upload", "bustin.emote.report"]) {
+    assert.ok(events.includes(type), type);
+  }
+  assert.equal((await post("/api/admin/bustin/disable", admin, { channel: "zug", disabled: true })).json.disabled, true);
+  const history = (await call("/api/admin/audit", { cookie: admin })).json.map((r: { action: string }) => r.action);
+  assert.ok(history.includes("bustin setting"));
+  assert.ok(history.includes("bustin disable channel"));
 });

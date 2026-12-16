@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- Bustin.tv's desktop and tab icon: a glossy blue tile with a white B and a splat. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4fb3ff"/>
+      <stop offset="0.5" stop-color="#1a7ef0"/>
+      <stop offset="1" stop-color="#0a4fc7"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="5" width="42" height="40" rx="9" fill="url(#tile)" stroke="#0b1f5c" stroke-width="3"/>
+  <path d="M6 18c4-8 32-12 36-2" fill="#fff" opacity=".35"/>
+  <text x="24" y="38" text-anchor="middle" font-family="'Arial Black', 'Trebuchet MS', sans-serif" font-weight="900" font-size="28" fill="#fff" stroke="#0b1f5c" stroke-width="1.5">B</text>
+  <g fill="#fff" stroke="#0b1f5c" stroke-width="2">
+    <path d="M34 4c3 0 4 3 6 2s4-2 5 0-1 4 1 5 3 2 1 4-5 0-6 2-1 5-4 5-2-3-4-3-4 2-5 0 2-3 0-5-4-1-4-4 3-2 4-3 2-3 6-3z"/>
+  </g>
+</svg>

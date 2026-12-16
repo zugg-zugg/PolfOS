@@ -58,6 +58,11 @@ export function startMessenger(os, me) {
   events.addEventListener("buddies", () => void refresh());
   // The lobby chat room shares this stream; the TV window listens for it.
   events.addEventListener("lobby", (e) => window.dispatchEvent(new CustomEvent("pwtv:lobby", { detail: JSON.parse(e.data) })));
+  // Bustin.tv: a channel this viewer follows went live.
+  events.addEventListener("bustin-live", (e) => {
+    const d = JSON.parse(e.data);
+    os.balloon(`${d.name} is live on Bustin.tv`, d.title || d.category, () => os.openBustin(`http://www.bustin.tv/${d.channel}`));
+  });
   events.addEventListener("read", (e) => {
     unread.delete(JSON.parse(e.data).from);
     changed();

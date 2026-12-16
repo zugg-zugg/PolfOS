@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- The spitball in flight. -->
+  <defs>
+    <radialGradient id="ball" cx="38%" cy="32%" r="68%">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.6" stop-color="#e6edf8"/>
+      <stop offset="1" stop-color="#9fb2d6"/>
+    </radialGradient>
+  </defs>
+  <circle cx="32" cy="32" r="26" fill="url(#ball)" stroke="#0b1f5c" stroke-width="4"/>
+  <path d="M14 40c6 6 18 10 30 4" fill="none" stroke="#c3d0ea" stroke-width="3" stroke-linecap="round"/>
+  <ellipse cx="24" cy="22" rx="8" ry="5" fill="#fff" transform="rotate(-30 24 22)"/>
+</svg>

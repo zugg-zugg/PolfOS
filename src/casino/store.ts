@@ -170,6 +170,129 @@ CREATE INDEX blackjack_rounds_status ON blackjack_rounds (status, updated_at);
   `
 ALTER TABLE players ADD COLUMN free_spin_at INTEGER;
 `,
+  // 8: Bustin.tv. Here rather than in its own file so chips and their records move in one transaction.
+  `
+CREATE TABLE bustin_channels (
+  user_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL,
+  about TEXT NOT NULL DEFAULT '',
+  key_hash TEXT NOT NULL,
+  overlay_hash TEXT NOT NULL UNIQUE,
+  sub_price INTEGER NOT NULL,
+  emote_prefix TEXT UNIQUE,
+  slow_s INTEGER NOT NULL DEFAULT 0,
+  sub_only INTEGER NOT NULL DEFAULT 0,
+  disabled_at INTEGER,
+  disabled_by TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  last_live_at INTEGER
+);
+CREATE TABLE bustin_broadcasts (
+  id INTEGER PRIMARY KEY,
+  channel TEXT NOT NULL REFERENCES bustin_channels (user_id),
+  conn_id TEXT,
+  ip TEXT,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL,
+  tracks TEXT,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  end_reason TEXT,
+  peak_viewers INTEGER NOT NULL DEFAULT 0,
+  bytes_received INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX bustin_live ON bustin_broadcasts (channel) WHERE ended_at IS NULL;
+CREATE INDEX bustin_broadcasts_channel ON bustin_broadcasts (channel, id);
+CREATE TABLE bustin_follows (
+  user_id TEXT NOT NULL,
+  channel TEXT NOT NULL REFERENCES bustin_channels (user_id),
+  at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, channel)
+);
+CREATE INDEX bustin_followers ON bustin_follows (channel);
+CREATE TABLE bustin_mods (
+  channel TEXT NOT NULL REFERENCES bustin_channels (user_id),
+  user_id TEXT NOT NULL,
+  added_by TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (channel, user_id)
+);
+CREATE TABLE bustin_bans (
+  channel TEXT NOT NULL REFERENCES bustin_channels (user_id),
+  user_id TEXT NOT NULL,
+  until INTEGER,
+  by TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (channel, user_id)
+);
+CREATE TABLE bustin_chat (
+  id INTEGER PRIMARY KEY,
+  channel TEXT NOT NULL REFERENCES bustin_channels (user_id),
+  user_id TEXT,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  body TEXT NOT NULL,
+  amount INTEGER,
+  at INTEGER NOT NULL,
+  deleted_at INTEGER,
+  deleted_by TEXT
+);
+CREATE INDEX bustin_chat_channel ON bustin_chat (channel, id);
+CREATE INDEX bustin_chat_at ON bustin_chat (at);
+CREATE TABLE bustin_emotes (
+  id INTEGER PRIMARY KEY,
+  channel TEXT NOT NULL REFERENCES bustin_channels (user_id),
+  code TEXT NOT NULL,
+  tier TEXT NOT NULL,
+  type TEXT NOT NULL,
+  bytes INTEGER NOT NULL,
+  width INTEGER NOT NULL,
+  height INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  deleted_at INTEGER,
+  deleted_by TEXT
+);
+CREATE UNIQUE INDEX bustin_emote_code ON bustin_emotes (code) WHERE deleted_at IS NULL;
+CREATE TABLE bustin_emote_reports (
+  id INTEGER PRIMARY KEY,
+  emote_id INTEGER NOT NULL REFERENCES bustin_emotes (id),
+  user_id TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  resolved_at INTEGER,
+  resolved_by TEXT,
+  UNIQUE (emote_id, user_id)
+);
+CREATE TABLE bustin_donations (
+  id INTEGER PRIMARY KEY,
+  channel TEXT NOT NULL REFERENCES bustin_channels (user_id),
+  from_user TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  cut INTEGER NOT NULL,
+  net INTEGER NOT NULL,
+  message TEXT NOT NULL,
+  season_id INTEGER NOT NULL REFERENCES seasons (id),
+  at INTEGER NOT NULL
+);
+CREATE INDEX bustin_donations_from ON bustin_donations (from_user, at);
+CREATE INDEX bustin_donations_channel ON bustin_donations (channel, id);
+CREATE TABLE bustin_subs (
+  id INTEGER PRIMARY KEY,
+  channel TEXT NOT NULL REFERENCES bustin_channels (user_id),
+  user_id TEXT NOT NULL,
+  season_id INTEGER NOT NULL REFERENCES seasons (id),
+  price INTEGER NOT NULL,
+  cut INTEGER NOT NULL,
+  net INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  UNIQUE (channel, user_id, season_id)
+);
+CREATE INDEX bustin_subs_user ON bustin_subs (user_id, at);
+`,
 ];
 
 export interface Player {
@@ -267,7 +390,7 @@ export interface CasinoEvent {
   data: Record<string, unknown>;
 }
 
-export type LedgerKind = "grant" | "bet" | "payout" | "bonus" | "daily" | "freespin" | "season" | "adjust";
+export type LedgerKind = "grant" | "bet" | "payout" | "bonus" | "daily" | "freespin" | "season" | "adjust" | "bustin_give" | "bustin_get";
 
 export class CasinoStore {
   readonly #db: Database.Database;

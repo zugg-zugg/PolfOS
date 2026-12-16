@@ -49,6 +49,9 @@ services:
     command: ["node", "src/portal/main.ts"]
     ports:
       - "${PORTAL_BIND:-0.0.0.0}:${PORTAL_PORT:-8096}:8080"
+      # The relay-auth listener: the relay on the VPS reaches it over Tailscale. It answers only
+      # at /relay-auth/<RELAY_AUTH_SECRET>.
+      - "${RELAY_AUTH_BIND:-0.0.0.0}:${RELAY_AUTH_PORT:-8097}:8097"
     volumes:
       # Read-only and never served: only listed, so admins can search it in the Control Panel.
       - "${MEDIA_PATH:?set MEDIA_PATH in .env}:/media:ro"
@@ -67,6 +70,9 @@ services:
       LOG_DIR: /data/logs
       PORTAL_TRUSTED_PROXIES: ${PORTAL_TRUSTED_PROXIES:-}
       PORTAL_ALLOWED_HOSTS: ${PORTAL_ALLOWED_HOSTS:-}
+      RELAY_AUTH_SECRET: ${RELAY_AUTH_SECRET:-}
+      RELAY_API_URL: ${RELAY_API_URL:-}
+      BUSTIN_RTMP_URL: ${BUSTIN_RTMP_URL:-}
 
   streamer:
     <<: *common

@@ -150,6 +150,43 @@ docker compose up -d
 
 From now on, every viewer and the streamer need a token from the watch portal. Until the portal exists, everything gets 401. That's expected.
 
+## 8. Bustin.tv: OBS input and portal checks
+
+Bustin.tv lets members stream from OBS. The relay takes their streams over RTMP on port 1935, and
+asks the watch portal about every viewer, streamer and OBS connection. It no longer checks tokens
+itself. The portal answers on its relay-auth listener (port 8097 on Unraid), over Tailscale.
+
+**On Unraid,** in the portal's `.env`, set a secret and check the listener's port:
+
+```sh
+echo "RELAY_AUTH_SECRET=$(openssl rand -hex 32)" >> /mnt/user/appdata/discord-streamer/.env
+```
+
+Then `docker compose up -d` in `/mnt/user/appdata/discord-streamer`. Note Unraid's Tailscale address:
+`tailscale ip -4`.
+
+**On the VPS:**
+
+```sh
+cd /opt/polfwack-relay
+nano .env      # RELAY_AUTH_URL=http://<Unraid Tailscale IP>:8097/relay-auth/<the secret>
+ufw allow 1935/tcp comment 'Bustin.tv OBS input'
+ufw allow in on tailscale0 to any port 9997 proto tcp comment 'relay API, tailnet only'
+docker compose up -d
+docker compose restart caddy   # picks up the Caddyfile's new /bustin/ route
+```
+
+**Check it.** In the relay logs, look for `[RTMP] listener opened on :1935` and
+`[API] listener opened on 100.x.x.x:9997`. PolfwackTV should still play. Then, on the VPS:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' http://<VPS Tailscale IP>:9997/v3/paths/list    # 401: the portal refuses it
+ss -tlnp | grep 9997                                                                    # only the 100.x address
+```
+
+If PolfwackTV stops playing after this step, the relay can't reach the portal. Check
+`RELAY_AUTH_URL`, and from the VPS run `curl http://<Unraid Tailscale IP>:8097/` (it should answer 404).
+
 ## Day-to-day
 
 | Task | Command (in `/opt/polfwack-relay`) |

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <!-- A spitball splat: white goo with drips and a dark navy outline, after the Bustin.tv logo. -->
+  <defs>
+    <radialGradient id="goo" cx="42%" cy="36%" r="70%">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#eef3fb"/>
+      <stop offset="1" stop-color="#b9c8e3"/>
+    </radialGradient>
+  </defs>
+  <g fill="url(#goo)" stroke="#0b1f5c" stroke-width="5" stroke-linejoin="round">
+    <path d="M100 38c14 0 22 12 30 6s20-22 30-14-2 24 6 32 26 2 26 16-20 12-22 22 10 22 0 30-20-6-28 2-2 30-6 44c-3 9-12 9-14 0-3-14 2-32-10-38s-12 30-24 30-8-20-16-26-26 10-32 0 14-20 8-30-28-8-28-22 22-14 24-24-20-20-10-28 22 8 30 2 8-30 22-32 6 10 14 10z"/>
+    <circle cx="176" cy="40" r="9"/>
+    <circle cx="26" cy="160" r="7"/>
+    <circle cx="160" cy="176" r="6"/>
+  </g>
+  <ellipse cx="82" cy="72" rx="20" ry="11" fill="#fff" opacity=".9" transform="rotate(-25 82 72)"/>
+</svg>

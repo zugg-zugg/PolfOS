@@ -1,74 +1,21 @@
-// PolfNet Navigator: an early web browser, built in, that shows the
-// Polfwack Casino for Dummies wiki. Pages come from casino-wiki.js; nothing is
-// fetched. Text is always added as text, never as HTML.
+// Polfwack Casino for Dummies, the casino wiki: a site in PolfNet Navigator
+// (navigator.js) at polf://casino-for-dummies. Pages come from casino-wiki.js;
+// nothing is fetched. Text is always added as text, never as HTML.
 
 import { BOOK, PAGES, PARTS } from "./casino-wiki.js";
-import { fill, h, reducedMotion } from "./lib.js";
-import * as sound from "./sounds.js";
+import { h } from "./lib.js";
 
 const HOST = "polf://casino-for-dummies";
 const byId = new Map(PAGES.map((p) => [p.id, p]));
 
-export function createWiki({ start = "home" } = {}) {
-  const content = h("div", { class: "nav-page", tabindex: 0 });
-  const location = h("input", { class: "nav-location", readonly: true, "aria-label": "Location" });
-  const search = h("input", { class: "nav-search", type: "search", placeholder: "Search the book", "aria-label": "Search the book" });
-  const status = h("div", { class: "nav-status-text" }, "Document: Done");
-  const throbber = h("div", { class: "nav-throbber", "aria-hidden": "true" }, h("img", { src: "/img/polfnet.svg", alt: "" }));
-  const back = toolButton("Back", "◀", () => go(-1));
-  const forward = toolButton("Forward", "▶", () => go(1));
-
-  const history = [];
-  let at = -1;
-  let loadTimer;
-
-  function toolButton(label, glyph, onclick) {
-    return h("button", { class: "nav-tool", type: "button", onclick, title: label },
-      h("span", { class: "nav-glyph", "aria-hidden": "true" }, glyph), h("span", {}, label));
-  }
-
-  // ---- navigation ----
-
-  function open(route, push = true) {
-    if (push) {
-      history.splice(at + 1);
-      history.push(route);
-      at = history.length - 1;
-    }
-    back.disabled = at <= 0;
-    forward.disabled = at >= history.length - 1;
-    location.value = route.search !== undefined ? `${HOST}/search?q=${encodeURIComponent(route.search)}` : `${HOST}/${route.page === "home" ? "" : route.page}`;
-    // A short "loading" moment, as browsers of the time had.
-    clearTimeout(loadTimer);
-    throbber.classList.add("busy");
-    status.textContent = `Contacting host: casino-for-dummies…`;
-    const show = () => {
-      throbber.classList.remove("busy");
-      status.textContent = "Document: Done";
-      fill(content, route.search !== undefined ? results(route.search) : page(route.page));
-      content.scrollTop = 0;
-    };
-    if (reducedMotion()) show();
-    else loadTimer = setTimeout(show, 280);
-  }
-
-  function go(step) {
-    const next = at + step;
-    if (next < 0 || next >= history.length) return;
-    sound.click();
-    at = next;
-    open(history[at], false);
-  }
+/** The wiki as a Navigator site. nav is the browser's API (link, status, go). */
+export function wikiSite(nav) {
+  const url = (id) => `${HOST}/${id === "home" ? "" : id}`;
 
   const link = (id, label) => {
     const target = byId.get(id) ?? (id === "home" || id === "index" ? { title: id === "home" ? "Contents" : "Command Index" } : null);
     if (!target) return h("span", {}, label ?? id);
-    return h("a", {
-      href: `#${id}`,
-      onclick: (e) => { e.preventDefault(); sound.click(); open({ page: id }); },
-      onmouseenter: () => (status.textContent = `${HOST}/${id === "home" ? "" : id}`),
-      onmouseleave: () => (status.textContent = "Document: Done"),
-    }, label ?? target.title);
+    return nav.link(url(id), label ?? target.title);
   };
 
   // ---- text with **bold**, `code` and [[links]] ----
@@ -254,41 +201,17 @@ export function createWiki({ start = "home" } = {}) {
     ];
   }
 
-  search.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter") return;
-    const q = search.value.trim();
-    if (q) open({ search: q });
-  });
-
-  const el = h("div", { class: "navigator" },
-    h("div", { class: "nav-menubar", "aria-hidden": "true" },
-      ["File", "Edit", "View", "Go", "Bookmarks", "Options", "Help"].map((m) => h("span", {}, m))),
-    h("div", { class: "nav-toolbar" },
-      back,
-      forward,
-      toolButton("Reload", "↻", () => { sound.click(); open(history[at], false); }),
-      toolButton("Home", "⌂", () => { sound.click(); open({ page: "home" }); }),
-      toolButton("Search", "🔍", () => { search.focus(); search.select(); }),
-      toolButton("Index", "☰", () => { sound.click(); open({ page: "index" }); }),
-      h("div", { class: "nav-spacer" }),
-      throbber,
-    ),
-    h("div", { class: "nav-locationbar" },
-      h("label", {}, "Location:"), location,
-      h("label", {}, "Search:"), search,
-    ),
-    h("div", { class: "nav-bookmarks" },
-      h("span", { class: "nav-bm-label" }, "Bookmarks:"),
-      PARTS.map((part) => {
-        const first = PAGES.find((p) => p.part === part.id);
-        return h("button", { class: "nav-bm", type: "button", onclick: () => { sound.click(); open({ page: first.id }); } },
-          part.title.replace(/^Part \w+: /, ""));
-      }),
-    ),
-    content,
-    h("div", { class: "nav-statusbar" }, h("span", { class: "nav-key", "aria-hidden": "true" }, "🔓"), status),
-  );
-
-  open({ page: start });
-  return { el, close: () => clearTimeout(loadTimer) };
+  return {
+    id: "wiki",
+    scheme: "polf",
+    hosts: ["casino-for-dummies"],
+    home: `${HOST}/`,
+    searchLabel: "Search the book",
+    search: (q) => `${HOST}/search?q=${encodeURIComponent(q)}`,
+    render(a) {
+      const id = a.path.replace(/^\/+|\/+$/g, "") || "home";
+      if (id === "search") return { el: h("div", {}, results(a.query.get("q") ?? "")) };
+      return { el: h("div", {}, page(id)) };
+    },
+  };
 }

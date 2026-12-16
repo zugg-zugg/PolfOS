@@ -925,3 +925,5 @@ button.link:hover { color: #b00000; }
 .cp-table th { background: #ece9d8; }
 .cp-body .bad { color: #b00000; font-weight: bold; }
 .cp-prompt { margin: 0 0 10px; padding: 10px 12px; background: #ffffe1; border: 1px solid #c9a400; border-left: 6px solid #e0a800; }
+.balloon.clickable { cursor: pointer; }
+.balloon.clickable:hover { filter: brightness(1.03); }

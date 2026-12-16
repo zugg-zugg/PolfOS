@@ -21,7 +21,7 @@ import { createBlackjack } from "./blackjack.js";
 import { Snow } from "./snow.js";
 import * as sound from "./sounds.js";
 import { createTv } from "./tv.js";
-import { createWiki } from "./wiki.js";
+import { BUSTIN_HOME, createNavigator, WIKI_HOME } from "./navigator.js";
 
 const root = document.getElementById("root");
 const snow = new Snow(document.getElementById("snow"));
@@ -262,7 +262,14 @@ const APPS = {
     icon: () => h("img", { src: "/img/polfnet.svg", alt: "" }),
     size: [900, 620],
     pad: false,
-    create: () => createWiki(),
+    create: () => createNavigator({ start: WIKI_HOME, os }),
+  },
+  bustin: {
+    title: "Bustin.tv - PolfNet Navigator",
+    icon: () => h("img", { src: "/img/bustin/icon.svg", alt: "" }),
+    size: [1180, 780],
+    pad: false,
+    create: () => createNavigator({ start: BUSTIN_HOME, os }),
   },
   casino: {
     title: "Polfwack Casino — Lobby",
@@ -376,7 +383,8 @@ function showDesktop(user) {
       for (const i of desktop.querySelectorAll(".icon")) i.classList.remove("selected");
     }
   } },
-    h("div", { class: "icons" }, iconTv, iconIm, desktopIcon("casino", h("img", { src: "/img/casino.svg", alt: "" }), "Polfwack Casino"), iconBook, iconHelp,
+    h("div", { class: "icons" }, iconTv, iconIm, desktopIcon("casino", h("img", { src: "/img/casino.svg", alt: "" }), "Polfwack Casino"),
+      desktopIcon("bustin", h("img", { src: "/img/bustin/icon.svg", alt: "" }), "Bustin.tv"), iconBook, iconHelp,
       // Only for the admin role. The server refuses everyone else anyway.
       me.admin ? desktopIcon("admin", h("img", { src: "/img/control-panel.svg", alt: "" }), "Control Panel") : null),
     windowsLayer,
@@ -440,7 +448,17 @@ const os = {
     const w = windows.get(id);
     if (w && !os.focused(id)) w.task.classList.add("flash");
   },
-  balloon: (title, text) => balloon(title, text),
+  balloon: (title, text, onclick) => balloon(title, text, onclick),
+  /** Opens Bustin.tv at an address, in its window if it is already open. */
+  openBustin: (address) => {
+    const w = windows.get("bustin");
+    if (w) {
+      openApp("bustin");
+      w.app.navigate(address);
+    } else {
+      openApp("bustin", { ...APPS.bustin, create: () => createNavigator({ start: address, os }) });
+    }
+  },
   isPhone,
   signedOut: () => signedOut(),
 };
@@ -680,6 +698,7 @@ function toggleStart() {
       h("div", { class: "menu-col" },
         item(logo(), "PolfwackTV", "Watch the stream", () => openApp("tv")),
         item(icon("/img/im.svg"), "Instant Messenger", "Chat with other viewers", () => openApp("im")),
+        item(icon("/img/bustin/icon.svg"), "Bustin.tv", "Watch and stream live", () => openApp("bustin")),
         item(icon("/img/dummies-book.svg"), "Casino for Dummies", "Every casino command", () => openApp("wiki")),
         item(icon("/img/help.svg"), "Help and Commands", "Every bot command", () => openApp("help")),
         item(icon("/img/casino.svg"), "Polfwack Casino", "Plinkko and more, with play chips", () => openApp("casino")),
@@ -728,10 +747,16 @@ async function logOff() {
 
 // ---------------------------------------------------------------- balloon tips
 
-function balloon(title, text) {
-  const el = h("div", { class: "balloon", role: "status" },
-    h("button", { class: "x", type: "button", "aria-label": "Close", onclick: () => el.remove() }, "×"),
+function balloon(title, text, onclick) {
+  const el = h("div", { class: onclick ? "balloon clickable" : "balloon", role: "status" },
+    h("button", { class: "x", type: "button", "aria-label": "Close", onclick: (e) => { e.stopPropagation(); el.remove(); } }, "×"),
     h("b", {}, title), text);
+  if (onclick) {
+    el.addEventListener("click", () => {
+      el.remove();
+      onclick();
+    });
+  }
   document.body.append(el);
   sound.notify();
   setTimeout(() => el.remove(), 9_000);

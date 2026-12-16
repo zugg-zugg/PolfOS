@@ -11,6 +11,11 @@ import { BlackjackGame } from "../casino/blackjack-game.ts";
 import { MinesGame } from "../casino/mines-game.ts";
 import { securityFromEnv } from "../web/security.ts";
 import { Discord } from "./discord.ts";
+import { Bustin, mediamtxApi } from "../bustin/bustin.ts";
+import { BustinChat } from "../bustin/chat.ts";
+import { BustinEmotes } from "../bustin/emotes.ts";
+import { BustinMoney } from "../bustin/money.ts";
+import { createRelayAuthServer } from "./relay-auth.ts";
 import { createPortalServer } from "./server.ts";
 import { Viewers } from "./viewers.ts";
 
@@ -51,10 +56,21 @@ try {
     // Optional: the role that gets the Control Panel. Its holders also need the watcher role.
     adminRoleId: env("ADMIN_DISCORD_ROLE", "") ? snowflake("ADMIN_DISCORD_ROLE") : null,
     logDir: env("LOG_DIR", ""),
+    // Optional until the relay uses HTTP auth: the secret in the relay-auth listener's address.
+    relayAuthSecret: env("RELAY_AUTH_SECRET", ""),
+    // The relay's API over Tailscale, for Bustin.tv's live state: http://<VPS Tailscale IP>:9997
+    relayApiUrl: env("RELAY_API_URL", ""),
+    // What streamers put in OBS's Server field. Default: RTMP on the relay's host.
+    rtmpUrl: env("BUSTIN_RTMP_URL", "") || `rtmp://${new URL(streamUrl).hostname}/bustin`,
     tls: security.tls
       ? { cert: readFileSync(security.tls.cert), key: readFileSync(security.tls.key) }
       : undefined,
   };
+  if (config.relayAuthSecret && !/^[0-9a-f]{64}$/.test(config.relayAuthSecret)) {
+    throw new Error("RELAY_AUTH_SECRET must be 64 hex characters: make one with openssl rand -hex 32");
+  }
+  if (config.relayApiUrl && !config.relayAuthSecret) throw new Error("RELAY_API_URL needs RELAY_AUTH_SECRET too");
+  if (config.relayApiUrl) new URL(config.relayApiUrl);
 } catch (error) {
   await settingsWrong(error);
 }
@@ -85,11 +101,25 @@ mines.startSweeper();
 // Blackjack plays out rounds left alone past its stale timeout.
 const blackjack = new BlackjackGame({ store: casinoStore, casino, log });
 blackjack.startSweeper();
+// Bustin.tv: live channels from OBS. Live state comes from the relay's API when RELAY_API_URL is set.
+const bustin = new Bustin({
+  casino,
+  casinoStore,
+  log,
+  relay: c.relayApiUrl ? mediamtxApi(c.relayApiUrl, c.relayAuthSecret) : undefined,
+});
+bustin.startPoller();
+const viewers = new Viewers({ store, discord, roleId: c.roleId, adminRoleId: c.adminRoleId, secret: c.clientSecret, log });
+const money = new BustinMoney({ bustin, casinoStore });
+const chat = new BustinChat({ bustin, money, log, recheck: async (cookie) => (await viewers.check(cookie)) !== undefined });
+const emotes = new BustinEmotes({ bustin, money, dir: env("BUSTIN_EMOTE_DIR", "/data/bustin/emotes") });
+chat.setEmotes(emotes.lookup);
+const key = loadSigningKey(env("SIGNING_KEY_FILE", "/data/portal-signing-key.pem"));
 const server = createPortalServer({
   store,
   discord,
-  viewers: new Viewers({ store, discord, roleId: c.roleId, adminRoleId: c.adminRoleId, secret: c.clientSecret, log }),
-  key: loadSigningKey(env("SIGNING_KEY_FILE", "/data/portal-signing-key.pem")),
+  viewers,
+  key,
   settings: loadSettings(),
   log,
   publicUrl: c.publicUrl,
@@ -100,6 +130,7 @@ const server = createPortalServer({
   casino,
   mines,
   blackjack,
+  bustin: { bustin, money, chat, emotes, rtmpUrl: c.rtmpUrl },
   // Read-only, and only listed: the Control Panel searches it to build playlists.
   library: existsSync(mediaDir()) ? new Library(mediaDir(), () => store.libraryRoots()) : undefined,
 });
@@ -118,11 +149,22 @@ server.listen(port, () =>
   ),
 );
 
+// The relay asks here about every viewer and streamer. Off until RELAY_AUTH_SECRET is set.
+const relayAuth = c.relayAuthSecret ? createRelayAuthServer({ key, secret: c.relayAuthSecret, log, publish: bustin.publish }) : undefined;
+if (relayAuth) {
+  const authPort = Number(env("RELAY_AUTH_LISTEN_PORT", "8097"));
+  relayAuth.listen(authPort, () => log.info({ port: authPort }, "relay-auth listener ready"));
+} else {
+  log.info("relay-auth listener off: RELAY_AUTH_SECRET isn't set");
+}
+
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.once(signal, () => {
     log.info("stopping");
     server.close();
     server.closeAllConnections();
+    relayAuth?.close();
+    bustin.stop();
     store.close();
     process.exit(0);
   });

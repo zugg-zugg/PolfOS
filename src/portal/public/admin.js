@@ -9,6 +9,7 @@ import { bayouAdminSection } from "./bayou-admin.js";
 import * as sound from "./sounds.js";
 import { minesSection } from "./admin-mines.js";
 import { blackjackSection } from "./admin-blackjack.js";
+import { bustinAdminTab } from "./bustin-admin.js";
 
 const POLL_MS = 5_000;
 const LEVELS = { 30: "info", 40: "warn", 50: "error", 60: "fatal" };
@@ -24,6 +25,7 @@ export function createAdmin({ onSignedOut }) {
     ["settings", "Settings"],
     ["casino", "Casino"],
     ["seasons", "Seasons"],
+    ["bustin", "Bustin.tv"],
     ["audit", "Admin History"],
   ];
   const tabButtons = tabs.map(([id, label]) =>
@@ -475,6 +477,8 @@ export function createAdmin({ onSignedOut }) {
         h("p", {}, "Chips in the Test Season are test chips, kept apart from the Discord casino's economy, and they are not carried over. The plan is in docs/casino.md.")));
       return h("div", {}, blocks);
     },
+
+    bustin: () => bustinAdminTab({ load, act }),
 
     async audit() {
       const rows = await load("/api/admin/audit");

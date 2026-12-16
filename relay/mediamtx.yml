@@ -1,24 +1,30 @@
-# Normal use: viewers and the streamer need a token signed by the watch portal.
+# Normal use: the watch portal decides who may publish and watch, over Tailscale.
 logLevel: info
 logDestinations: [stdout]
 
-authMethod: jwt
-# The portal's public key. MediaMTX fetches it once, so restart the relay if
-# the portal's key changes.
-authJWTJWKS: https://os.polfwack.com/.well-known/jwks.json
-authJWTClaimKey: mediamtx_permissions
+# Every publish, read and API call is checked by the portal's relay-auth listener.
+# Its address (with the shared secret) comes from RELAY_AUTH_URL in .env.
+authMethod: http
+authHTTPAddress: http://set-RELAY_AUTH_URL-in-.env/
+
+# The portal reads live streams and ends them through the API, over Tailscale only.
+# Its address comes from TAILSCALE_IP in .env.
+api: true
+apiAddress: 127.0.0.1:9997
 
 # Everything not used is off. RTSP would also clash with AzuraCast's ports.
-api: false
 metrics: false
 pprof: false
 playback: false
 rtsp: false
-rtmp: false
 webrtc: false
 moq: false
 
-# Stream input. Its address (the VPS's Tailscale IP) comes from TAILSCALE_IP in .env.
+# Bustin.tv input from OBS, open to the internet. Only portal-issued stream keys get in.
+rtmp: true
+rtmpAddress: :1935
+
+# PolfwackTV stream input. Its address (the VPS's Tailscale IP) comes from TAILSCALE_IP in .env.
 srt: true
 
 hls: true
@@ -30,7 +36,11 @@ hlsVariant: fmp4
 hlsSegmentCount: 7
 hlsSegmentDuration: 2s
 
-# Only this path exists. Anything else is refused.
+# Only these paths exist. Anything else is refused.
 paths:
+  # PolfwackTV, from the Unraid streamer over SRT.
   live:
+    source: publisher
+  # Bustin.tv channels, from OBS over RTMP: bustin/<channel name>.
+  "~^bustin/[a-z0-9_]{3,25}$":
     source: publisher
