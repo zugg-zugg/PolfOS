@@ -13,8 +13,8 @@ import type { CasinoStore } from "./store.ts";
  * winner, such as both players leaving or an admin calling it off.
  */
 
-/** Every player starts here. */
-export const START_RATING = 1200;
+/** Every player starts here (the owner's choice). */
+export const START_RATING = 1000;
 /** The most a rating can move in one match. */
 export const K_FACTOR = 32;
 

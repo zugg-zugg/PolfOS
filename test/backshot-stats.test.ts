@@ -47,19 +47,19 @@ test("a match moves both ratings the same amount in opposite directions and coun
   const { stats, now } = setup();
   const r = stats.recordMatch({ matchId: "m1", players: ["a", "b"], winner: "a", earlyEights: [0, 1] });
   assert.deepEqual(r, { changes: [16, -16], recorded: true });
-  assert.deepEqual([stats.stats("a").rating, stats.stats("a").wins, stats.stats("a").losses], [1216, 1, 0]);
-  assert.deepEqual([stats.stats("b").rating, stats.stats("b").losses, stats.stats("b").earlyEights], [1184, 1, 1]);
+  assert.deepEqual([stats.stats("a").rating, stats.stats("a").wins, stats.stats("a").losses], [1016, 1, 0]);
+  assert.deepEqual([stats.stats("b").rating, stats.stats("b").losses, stats.stats("b").earlyEights], [984, 1, 1]);
 
   now.t += 1000;
   stats.recordMatch({ matchId: "m2", players: ["b", "a"], winner: null });
   assert.equal(stats.stats("a").draws, 1);
   assert.equal(stats.stats("b").draws, 1);
-  assert.ok(stats.stats("b").rating > 1184, "a draw against a stronger player gains");
+  assert.ok(stats.stats("b").rating > 984, "a draw against a stronger player gains");
   assert.equal(stats.stats("a").rating + stats.stats("b").rating, 2 * START_RATING, "points are never made or lost");
 
   const hist = stats.history("b");
   assert.deepEqual(hist.map((h) => [h.matchId, h.result, h.opponent, h.opponentName]), [["m2", "draw", "a", "Player a"], ["m1", "loss", "a", "Player a"]]);
-  assert.deepEqual([hist[1]!.ratingBefore, hist[1]!.change], [1200, -16]);
+  assert.deepEqual([hist[1]!.ratingBefore, hist[1]!.change], [1000, -16]);
   assert.equal(stats.history("a")[1]!.change, 16);
 });
 
@@ -69,7 +69,7 @@ test("recording the same match twice changes nothing", () => {
   const again = stats.recordMatch({ matchId: "m1", players: ["a", "b"], winner: "b" });
   assert.deepEqual(again, { changes: [-16, 16], recorded: false });
   assert.equal(stats.stats("b").wins, 1);
-  assert.equal(stats.stats("b").rating, 1216);
+  assert.equal(stats.stats("b").rating, 1016);
 });
 
 test("bad matches are refused", () => {
@@ -86,7 +86,7 @@ test("the leaderboard ranks by rating, shares places on equal ratings and skips 
   stats.recordMatch({ matchId: "2", players: ["c", "d"], winner: "c" });
   stats.stats("nobody");
   const board = stats.leaderboard();
-  assert.deepEqual(board.map((p) => [p.place, p.userId, p.rating]), [[1, "a", 1216], [1, "c", 1216], [3, "b", 1184], [3, "d", 1184]]);
+  assert.deepEqual(board.map((p) => [p.place, p.userId, p.rating]), [[1, "a", 1016], [1, "c", 1016], [3, "b", 984], [3, "d", 984]]);
   assert.equal(stats.leaderboard(1).length, 1);
 });
 
