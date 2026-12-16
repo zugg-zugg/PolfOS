@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import { type BackshotChat, CHAT_MAX, CHAT_TIMEOUTS_S } from "../casino/backshot-chat.ts";
 import { BACKSHOT_SETTINGS, type BackshotGame, type MatchView, type TableEvent } from "../casino/backshot-game.ts";
 import type { Seat } from "../casino/backshot-rules.ts";
 import type { BackshotStats } from "../casino/backshot-stats.ts";
@@ -22,6 +23,9 @@ const Bodies = {
     calledPocket: z.int().min(0).max(5).nullable().optional(),
   }),
   settings: z.record(z.string(), z.int()),
+  say: z.object({ id: matchId, text: z.string().max(2000) }),
+  deleteLine: z.object({ messageId: z.int().positive() }),
+  timeout: z.object({ userId: z.string().regex(/^\d{1,25}$/), seconds: z.int().min(0) }),
 };
 
 const STREAMS_PER_USER = 6;
@@ -133,12 +137,13 @@ export function backshotRoutes(o: {
   backshot: BackshotGame;
   stats: BackshotStats;
   streams: BackshotStreams;
+  chat: BackshotChat;
   store: Store;
   headers: Record<string, string>;
   now: () => number;
   streaming: unknown;
 }): Record<string, PortalHandler> {
-  const { backshot: game, stats } = o;
+  const { backshot: game, stats, chat } = o;
   game.onFlag((f) => {
     o.store.logAdmin("system", "Backshot Billiards", "backshot chip dumping flag", JSON.stringify(f), o.now());
   });
@@ -175,7 +180,35 @@ export function backshotRoutes(o: {
       return game.shoot(viewer.userId, id, shot, calledPocket ?? null);
     },
 
+    // ---- table chat ----
+
+    "GET /api/casino/backshot/chat": ({ url, viewer }) => ({
+      lines: chat.history(parse(matchId, url.searchParams.get("id"))),
+      max: CHAT_MAX,
+      timedOutUntil: viewer.admin ? null : chat.timedOutUntil(viewer.userId),
+      moderator: viewer.admin,
+      timeouts: CHAT_TIMEOUTS_S,
+    }),
+    "POST /api/casino/backshot/chat": async ({ req, viewer }) => {
+      const { id, text } = parse(Bodies.say, await readJson(req));
+      return chat.say(viewer, id, text);
+    },
+
     // ---- Control Panel ----
+
+    "POST /api/admin/casino/backshot/chat/delete": async ({ req, viewer }) => {
+      const { messageId } = parse(Bodies.deleteLine, await readJson(req));
+      const line = chat.remove(viewer.userId, messageId);
+      o.store.logAdmin(viewer.userId, viewer.name, "backshot chat delete", JSON.stringify({ messageId, matchId: line.matchId, author: line.userId, authorName: line.name, text: line.body }), o.now());
+      return { ok: true };
+    },
+
+    "POST /api/admin/casino/backshot/chat/timeout": async ({ req, viewer }) => {
+      const { userId, seconds } = parse(Bodies.timeout, await readJson(req));
+      const done = chat.timeout(viewer.userId, userId, seconds);
+      o.store.logAdmin(viewer.userId, viewer.name, seconds ? "backshot chat timeout" : "backshot chat timeout lifted", JSON.stringify({ userId, seconds }), o.now());
+      return done;
+    },
 
     "GET /api/admin/casino/backshot": () => ({
       settings: game.settings(),

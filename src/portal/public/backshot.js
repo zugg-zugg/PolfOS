@@ -7,6 +7,7 @@ import { api, fill, h, reducedMotion } from "./lib.js";
 import * as sound from "./sounds.js";
 import { pocketName, rulesPanel } from "./backshot-rules.js";
 import { ballChip, drawBall, verifyBackshotMatch } from "./backshot-shared.js";
+import { createTableChat } from "./backshot-chat.js";
 
 const num = (n) => Number(n).toLocaleString();
 /** How much wood shows around the cloth, in metres. */
@@ -88,6 +89,19 @@ export function createBackshot({ os, onSignedOut }) {
   const hint = h("div", { class: "bs-hint" });
   const banner = h("div", { class: "bs-banner", hidden: true });
   const board = h("div", { class: "board bs-board" }, h("div", { class: "bs-fit" }, canvas), banner);
+  const chat = createTableChat({ os, onSignedOut });
+  const stakeEl = h("small");
+  const stopWatchingButton = h("button", { class: "btn23", type: "button", onclick: () => leaveTable() }, "Stop watching");
+  const tableView = h("div", { class: "bs-tableview" },
+    h("div", { class: "bs-top" }, plates[0], h("div", { class: "bs-mid" }, clockEl, stakeEl), plates[1]),
+    board,
+    h("div", { class: "below bs-below" },
+      h("fieldset", { class: "kit" }, h("legend", {}, "Shot"),
+        h("div", { class: "row" }, "Power:", h("div", { class: "bs-flex" }, powerInput, powerOut)),
+        h("div", { class: "bs-flex" }, placeButton, concedeButton, stopWatchingButton),
+        hint),
+      h("div", { class: "bs-shoot" }, h("div", { class: "bs-spinbox" }, spinCanvas, h("small", {}, "Spin: click the ball, double-click to reset")), shootButton)),
+    chat.el);
 
   powerInput.addEventListener("input", () => {
     power = Number(powerInput.value);
@@ -138,6 +152,10 @@ export function createBackshot({ os, onSignedOut }) {
     streamFor = id;
     if (!id) return;
     matchStream = new EventSource(`/api/casino/backshot/events?id=${encodeURIComponent(id)}`);
+    // Every (re)connect fetches the chat again, so lines sent while it was down aren't lost.
+    matchStream.addEventListener("open", () => chat.reload());
+    matchStream.addEventListener("chat", (e) => chat.line(JSON.parse(e.data).line));
+    matchStream.addEventListener("chat-delete", (e) => chat.remove(JSON.parse(e.data).id));
     matchStream.addEventListener("match", (e) => onMatch(JSON.parse(e.data).match));
     matchStream.addEventListener("shot", (e) => {
       const d = JSON.parse(e.data);
@@ -799,16 +817,11 @@ export function createBackshot({ os, onSignedOut }) {
       banner.hidden = false;
     } else banner.hidden = true;
 
-    fill(body,
-      h("div", { class: "bs-top" }, plates[0], h("div", { class: "bs-mid" }, clockEl, h("small", {}, stake)), plates[1]),
-      board,
-      h("div", { class: "below bs-below" },
-        h("fieldset", { class: "kit" }, h("legend", {}, "Shot"),
-          h("div", { class: "row" }, "Power:", h("div", { class: "bs-flex" }, powerInput, powerOut)),
-          h("div", { class: "bs-flex" }, placeButton, concedeButton,
-            me === null ? h("button", { class: "btn23", type: "button", onclick: () => leaveTable() }, "Stop watching") : null),
-          hint),
-        h("div", { class: "bs-shoot" }, h("div", { class: "bs-spinbox" }, spinCanvas, h("small", {}, "Spin: click the ball, double-click to reset")), shootButton)));
+    // Built once and kept, so typing in the chat isn't interrupted by the game's updates.
+    if (tableView.parentNode !== body) fill(body, tableView);
+    stakeEl.textContent = stake;
+    stopWatchingButton.hidden = me !== null;
+    chat.show(m);
     statusEl.textContent = lastNote || (live ? `Rack ${m.rackNo + 1} · ${stake}` : "Match over.");
     updateClock();
     drawSpin();

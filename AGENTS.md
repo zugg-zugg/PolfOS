@@ -92,7 +92,7 @@ src/portal/     the PolfOS site: server.ts (HTTP, sessions, routes), discord.ts 
 src/portal/public/  browser code: app.js (the desktop and window list), lib.js (h(), api()),
                 casino.js/.css (lobby, Plinkko, Provably Fair, Bet History, themes),
                 mines.js/.css, keno.js/.css, blackjack.js/.css, bayou.js/.css (+ img/bayou/), dice.js/.css,
-                backshot.js/.css (+ backshot-shared.js, backshot-rules.js),
+                backshot.js/.css (+ backshot-shared.js, backshot-rules.js, backshot-chat.js),
                 admin*.js, *-admin.js (Control Panel), sounds.js, casino-wiki.js,
                 navigator.js (the browser shell) + wiki.js (the wiki site),
                 bustin.js/.css, bustin-dashboard.js, bustin-splat.js, bustin/overlay.html (OBS)
@@ -100,6 +100,7 @@ src/casino/     casino logic: casino.ts (bets, ledger, seasons, VIP, punch card,
                 store.ts (the casino's own SQLite file), fair.ts (seeds and random floats),
                 plinkko.ts, keno.ts, mines.ts + mines-game.ts, blackjack.ts + blackjack-game.ts, bayou.ts,
                 dice.ts, backshot-physics.ts + backshot-rules.ts + backshot-game.ts + backshot-stats.ts
+                + backshot-chat.ts
 test/           one *.test.ts per area, e.g. casino.test.ts, keno.test.ts, dice.test.ts, mines.test.ts
 docs/casino-previews/  the owner's design references for the casino look
 ```
