@@ -14,7 +14,9 @@ desktop ("PolfOS 2000", Windows XP era) with windows, a taskbar and desktop icon
 - **PolfwackTV**: a 24/7 TV channel. The streamer plays videos from a media library with FFmpeg and
   sends one stream to a relay on a VPS, which serves it to viewers as HLS.
 - **PolfIM**: an instant messenger with a buddy list, away messages and a lobby chat.
-- **PolfNet Navigator**: an old-style browser window showing the casino wiki.
+- **PolfNet Navigator**: an old-style browser window with two sites: the casino wiki and Bustin.tv.
+- **Bustin.tv**: live streaming from OBS for any member, with chat, follows, subs and Bustin On chip
+  gifts (`docs/bustin-tv.md`). It runs in Navigator, and its streams go through the same relay.
 - **Control Panel**: admin settings. Only members with the `ADMIN_DISCORD_ROLE` Discord role can use it.
 - **Polfwack Casino**: a play-money casino with Plinkko, Mines, Keno, Blackjack, Bayou Big Wheel and Dice so far, plus more planned.
 
@@ -79,14 +81,19 @@ src/bot/        Discord bot: slash commands, reports
 src/streamer/   FFmpeg player, the relay output, timestamp joining (ts-clock.ts)
 src/core/       shared config, the main SQLite store, the library, logging, JWT for the relay
 src/web/        the old LAN admin page (kept as a fallback)
+src/bustin/     Bustin.tv: bustin.ts (channels, keys, live state, settings, events), store.ts (its
+                tables in the casino database), money.ts (Bustin On and subs), chat.ts, emotes.ts
 src/portal/     the PolfOS site: server.ts (HTTP, sessions, routes), discord.ts (OAuth),
                 admin.ts, messenger.ts, viewers.ts,
                 casino-routes.ts, mines-routes.ts, keno-routes.ts, blackjack-routes.ts, bayou-routes.ts,
-                dice-routes.ts (casino APIs)
+                dice-routes.ts (casino APIs), bustin-routes.ts, relay-auth.ts (the relay asks it who may
+                watch and publish)
 src/portal/public/  browser code: app.js (the desktop and window list), lib.js (h(), api()),
                 casino.js/.css (lobby, Plinkko, Provably Fair, Bet History, themes),
                 mines.js/.css, keno.js/.css, blackjack.js/.css, bayou.js/.css (+ img/bayou/), dice.js/.css,
-                admin*.js, *-admin.js (Control Panel), sounds.js, casino-wiki.js
+                admin*.js, *-admin.js (Control Panel), sounds.js, casino-wiki.js,
+                navigator.js (the browser shell) + wiki.js (the wiki site),
+                bustin.js/.css, bustin-dashboard.js, bustin-splat.js, bustin/overlay.html (OBS)
 src/casino/     casino logic: casino.ts (bets, ledger, seasons, VIP, punch card, settings, events),
                 store.ts (the casino's own SQLite file), fair.ts (seeds and random floats),
                 plinkko.ts, keno.ts, mines.ts + mines-game.ts, blackjack.ts + blackjack-game.ts, bayou.ts,

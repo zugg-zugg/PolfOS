@@ -4,7 +4,7 @@
 
 Discord doesn't let bots send video, and automating a user account to use Go Live broke Discord's rules and kept getting its token cancelled. So the video goes to PolfwackTV, a watch page members log in to with Discord, instead of into a voice channel. See [docs/PLAN-watch-portal.md](docs/PLAN-watch-portal.md).
 
-The streamer sends **one** stream, over Tailscale, to a relay on a VPS (MediaMTX behind Caddy, in `relay/`). The relay serves it to every viewer as HLS, so your home upload carries one stream however many people watch. The relay accepts the stream and each viewer only with a short token signed by the portal's key.
+The streamer sends **one** stream, over Tailscale, to a relay on a VPS (MediaMTX behind Caddy, in `relay/`). The relay serves it to every viewer as HLS, so your home upload carries one stream however many people watch. The relay asks the portal about every stream and viewer: MediaMTX posts each publish and read to the portal's relay-auth listener over Tailscale (`src/portal/relay-auth.ts`). Viewers and the 24/7 streamer need a short token signed by the portal's key. Bustin.tv streamers send RTMP from OBS to `bustin/<channel>` with their channel's stream key, and the portal checks the key, whether the channel is disabled, and how many are already live. The portal reads which channels are live from MediaMTX's API every 5 seconds. See [docs/bustin-tv.md](docs/bustin-tv.md).
 
 ## Where it runs
 
