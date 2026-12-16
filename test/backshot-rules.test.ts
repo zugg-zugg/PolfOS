@@ -4,6 +4,7 @@ import { type BallSpot, HEAD_STRING_X, POCKETS, RACK_FLOATS, type Shot, rack } f
 import {
   type RackState,
   RuleError,
+  ballsPotted,
   forfeit,
   groupBallsDown,
   newRack,
@@ -20,7 +21,7 @@ const shot = (s: Partial<Shot>): Shot => ({ angle: 0, power: 0.4, spinX: 0, spin
 function table(onCloth: BallSpot[], over: Partial<RackState> = {}): RackState {
   const balls: BallSpot[] = [];
   for (let id = 0; id < 16; id++) balls.push(onCloth.find((b) => b.id === id) ?? { id, potted: true });
-  return { balls, turn: 0, groups: [null, null], ballInHand: null, breakShot: false, winner: null, endReason: null, ...over };
+  return { balls, turn: 0, groups: [null, null], ballInHand: null, breakShot: false, winner: null, endReason: null, sunk: [[], []], ...over };
 }
 
 /** `id` sitting 0.3 m from the bottom-right corner, with the cue ball lined up behind it for a straight pot. */
@@ -159,6 +160,31 @@ test("the 8 before your group is gone loses", () => {
   const { state } = takeShot(table([...lineUp(8), ...parked(1, 9)], { groups: ["solids", "stripes"] }), 0, POT);
   assert.equal(state.winner, 1);
   assert.equal(state.endReason, "early-eight");
+});
+
+// ================================================================ per-ball counts
+
+test("per ball counts only your own group's balls that you potted on your own shots", () => {
+  // Seat 0 pots a solid on an open table and takes solids.
+  let s = takeShot(table([...lineUp(3), ...parked(1, 9, 10)]), 0, POT).state;
+  assert.deepEqual(s.sunk, [[3], []]);
+  assert.equal(ballsPotted(s, 0), 1);
+  assert.equal(ballsPotted(s, 1), 0);
+
+  // Seat 1 shoots and knocks in one of seat 0's solids: it counts for nobody.
+  s = takeShot({ ...s, ...table([...lineUp(1), ...parked(9, 10)], { groups: s.groups, sunk: s.sunk, turn: 1 }) }, 1, POT).state;
+  assert.deepEqual(s.sunk, [[3], [1]]);
+  assert.equal(ballsPotted(s, 0), 1, "the solid seat 1 sank doesn't pay seat 0");
+  assert.equal(ballsPotted(s, 1), 0, "nor seat 1, who has stripes");
+
+  // A stripe seat 0 pots before groups are decided counts for seat 0 only if stripes are theirs.
+  const open = table([], { sunk: [[9, 3], []], groups: ["stripes", "solids"] });
+  assert.equal(ballsPotted(open, 0), 1);
+  assert.equal(ballsPotted(table([], { sunk: [[9, 3], []] }), 0), 0, "nothing counts while the table is open");
+});
+
+test("a new rack starts with nothing potted", () => {
+  assert.deepEqual(newRack(rack(floats("s", "c", 1, RACK_FLOATS)), 0).sunk, [[], []]);
 });
 
 // ================================================================ clock and forfeits

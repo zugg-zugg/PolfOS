@@ -73,7 +73,7 @@ export function rulesPanel({ shotClockSeconds, forfeitSeconds, prizeSplits = nul
     h("h3", {}, "Wagers"),
     h("ul", {},
       h("li", {}, "Winner takes all: both players put up the same chips, and the winner gets them all."),
-      h("li", {}, "Per ball: at the end, you get the ball price for each of your balls that is off the table, however it went down, and you pay your opponent for each of theirs. Winning the rack earns one more ball price."),
+      h("li", {}, "Per ball: your opponent pays you the ball price for each of your balls you pot on your own shot. A ball of yours that your opponent knocks in doesn't count. Winning the rack earns one more ball price."),
       h("li", {}, "Your chips are held when the match starts, so nobody can walk away owing. The house takes nothing."),
       h("li", {}, "VIP and punch card bonuses don't apply to Backshot Billiards."),
     ),

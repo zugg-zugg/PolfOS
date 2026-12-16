@@ -45,6 +45,8 @@ export type RackState = {
   /** Set once the rack is over. */
   winner: Seat | null;
   endReason: EndReason | null;
+  /** The balls each seat potted on their own shots, in order, for per-ball wagers. */
+  sunk: [number[], number[]];
 };
 
 export type EndReason = "eight" | "early-eight" | "wrong-pocket" | "eight-foul" | "forfeit";
@@ -80,7 +82,7 @@ const onTable = (balls: readonly BallSpot[], id: number) => balls.some((b) => b.
 
 /** A new rack. `balls` is the opening rack from `rack()`; `breaker` takes the break. */
 export function newRack(balls: BallSpot[], breaker: Seat): RackState {
-  return { balls, turn: breaker, groups: [null, null], ballInHand: "kitchen", breakShot: true, winner: null, endReason: null };
+  return { balls, turn: breaker, groups: [null, null], ballInHand: "kitchen", breakShot: true, winner: null, endReason: null, sunk: [[], []] };
 }
 
 /** How many balls of `seat`'s group are off the table. 0 while the table is open. */
@@ -90,6 +92,17 @@ export function groupBallsDown(state: RackState, seat: Seat): number {
   let n = 0;
   for (let id = 1; id < BALL_COUNT; id++) if (groupOf(id) === g && !onTable(state.balls, id)) n++;
   return n;
+}
+
+/**
+ * How many of their own group's balls `seat` potted on their own shots: what a
+ * per-ball wager pays (the owner's rule). A ball the opponent knocked in
+ * doesn't count. Balls potted before groups were decided count once the
+ * group is known. 0 while the table is open.
+ */
+export function ballsPotted(state: RackState, seat: Seat): number {
+  const g = state.groups[seat];
+  return g ? state.sunk[seat].filter((id) => groupOf(id) === g).length : 0;
 }
 
 /** Whether `seat` has cleared their group and is now shooting at the 8. */
@@ -133,7 +146,9 @@ export function takeShot(
 
   const result = simulate(state.balls, shot);
   const outcome = judge(state, seat, result, onEight);
-  const next: RackState = { ...state, balls: result.balls, breakShot: false, ballInHand: null };
+  const sunk: [number[], number[]] = [[...state.sunk[0]], [...state.sunk[1]]];
+  sunk[seat].push(...outcome.potted);
+  const next: RackState = { ...state, balls: result.balls, breakShot: false, ballInHand: null, sunk };
 
   if (outcome.rerack) return { state: next, result, outcome };
 
