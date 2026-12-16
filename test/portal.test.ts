@@ -14,6 +14,9 @@ import { Casino } from "../src/casino/casino.ts";
 import { CasinoStore } from "../src/casino/store.ts";
 import { BlackjackGame } from "../src/casino/blackjack-game.ts";
 import { MinesGame } from "../src/casino/mines-game.ts";
+import { BackshotGame } from "../src/casino/backshot-game.ts";
+import { BackshotStats } from "../src/casino/backshot-stats.ts";
+import { BackshotStreams } from "../src/portal/backshot-routes.ts";
 import { Discord } from "../src/portal/discord.ts";
 import { createPortalServer, STREAM_TOKEN_TTL_S } from "../src/portal/server.ts";
 import { Bustin, type RelayPath } from "../src/bustin/bustin.ts";
@@ -154,6 +157,9 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[], wit
   const chat = bustin && money && new BustinChat({ bustin, money, log, now: () => clock.now });
   const emotes = bustin && money && new BustinEmotes({ bustin, money, dir: join(dir, "emotes"), now: () => clock.now });
   if (chat && emotes) chat.setEmotes(emotes.lookup);
+  const backshotStats = casinoStore && new BackshotStats({ store: casinoStore, now: () => clock.now });
+  const backshotGame = casinoStore && casino && backshotStats && new BackshotGame({ store: casinoStore, casino, stats: backshotStats, log, now: () => clock.now });
+  const backshot = backshotGame && backshotStats ? { game: backshotGame, stats: backshotStats, streams: new BackshotStreams(backshotGame) } : undefined;
   const server = createPortalServer({
     store,
     discord,
@@ -169,6 +175,7 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[], wit
     mines,
     blackjack,
     bustin: bustin && money && chat && emotes ? { bustin, money, chat, emotes, rtmpUrl: "rtmp://relay.example.test/bustin" } : undefined,
+    backshot,
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   cleanup.push(() => {
@@ -209,7 +216,7 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[], wit
     return back.cookies.find((c) => c.startsWith("pwtv_session="))!.split(";")[0]!;
   }
 
-  return { store, dbFile, clock, key, call, login, base, discord: discordFake, bustin, relayPaths };
+  return { store, dbFile, clock, key, call, login, base, discord: discordFake, bustin, relayPaths, backshot, casinoStore };
 }
 
 const user = (id: string, roles = [ROLE], member = true): FakeUser => ({ id, name: `User ${id}`, roles, member });
@@ -426,10 +433,10 @@ test("every file the watch page refers to is served", async (t) => {
 });
 
 /** Opens a messenger event stream and collects its events. */
-async function events(t: TestContext, base: string, cookie: string) {
+async function events(t: TestContext, base: string, cookie: string, path = "/api/im/events") {
   const controller = new AbortController();
   t.after(() => controller.abort());
-  const res = await fetch(`${base}/api/im/events`, { headers: { cookie }, signal: controller.signal });
+  const res = await fetch(`${base}${path}`, { headers: { cookie }, signal: controller.signal });
   const got: { event: string; data: any }[] = [];
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
@@ -1036,3 +1043,67 @@ test("Bustin.tv: a channel, its stream token, chat, chips, emotes and the admin 
   assert.ok(history.includes("bustin setting"));
   assert.ok(history.includes("bustin disable channel"));
 });
+
+test("Backshot Billiards: tables, a live match stream, presence, the clock, and admin-only settings in the admin history", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, base, store, clock, backshot } = await start(t, ADMIN, undefined, true);
+  const a = await login(user("400000000000000004"));
+  const b = await login(user("500000000000000005"));
+  const admin = await login(user("600000000000000006", [ROLE, ADMIN]));
+  for (const c of [a, b]) await call("/api/casino/enter", { method: "POST", cookie: c });
+
+  const info = (await call("/api/casino/backshot", { cookie: a })).json;
+  assert.deepEqual([info.enabled, info.shotClockSeconds, info.forfeitSeconds, info.stats.rating, info.match], [true, 45, 180, 1000, null]);
+
+  assert.equal((await call("/api/casino/backshot/open", { method: "POST", cookie: a, body: { wager: "dice", amount: 1 } })).status, 400);
+  const table = (await call("/api/casino/backshot/open", { method: "POST", cookie: a, body: { wager: "winner", amount: 1000 } })).json;
+  assert.equal(table.status, "open");
+  assert.equal((await call("/api/casino/backshot", { cookie: b })).json.tables[0].id, table.id);
+
+  // a watches their table; b joins and the stream tells a.
+  const stream = await events(t, base, a, `/api/casino/backshot/events?id=${table.id}`);
+  await stream.waitFor("match");
+  const joined = await call("/api/casino/backshot/join", { method: "POST", cookie: b, body: { id: table.id } });
+  assert.equal(joined.json.status, "playing");
+  const seen = await stream.waitFor("match", 2);
+  assert.equal(seen.at(-1)!.data.match.status, "playing");
+
+  // b has no stream open, so b is away; a is here.
+  backshot!.game.present("500000000000000005", false);
+  let m = (await call(`/api/casino/backshot/match?id=${table.id}`, { cookie: a })).json;
+  assert.equal(m.away[0], null, "a's stream is open");
+  assert.notEqual(m.away[1], null);
+
+  // The shooter places and breaks over HTTP; a bad shot is refused.
+  const shooter = m.rack.turn === 0 ? a : b;
+  assert.equal((await call("/api/casino/backshot/shoot", { method: "POST", cookie: shooter, body: { id: table.id, angle: 0, power: 2, spinX: 0, spinY: 0 } })).status, 409);
+  assert.equal((await call("/api/casino/backshot/place", { method: "POST", cookie: shooter, body: { id: table.id, x: -0.6, y: 0 } })).status, 200);
+  const shot = (await call("/api/casino/backshot/shoot", { method: "POST", cookie: shooter, body: { id: table.id, angle: 0, power: 1, spinX: 0, spinY: 0 } })).json;
+  assert.ok(shot.result.frames.length > 0);
+  assert.ok((await stream.waitFor("shot"))[0]!.data.result.frames.length > 0, "the stream gets the frames");
+  assert.deepEqual((await call(`/api/casino/backshot/match/log?id=${table.id}`, { cookie: b })).json.map((l: { kind: string }) => l.kind), ["place", "shot"]);
+
+  // b stays away for 3 minutes and forfeits.
+  clock.now += 181_000;
+  backshot!.game.tick();
+  m = (await call(`/api/casino/backshot/match?id=${table.id}`, { cookie: a })).json;
+  assert.deepEqual([m.status, m.winner, m.endReason], ["done", "400000000000000004", "away"]);
+  const stats = (await call("/api/casino/backshot/stats?user=400000000000000004", { cookie: b })).json;
+  assert.equal(stats.stats.wins, 1);
+  assert.equal(stats.history[0].result, "win");
+  assert.equal((await call("/api/casino/backshot/leaderboard", { cookie: b })).json[0].userId, "400000000000000004");
+
+  // Admin only, and in the admin history.
+  assert.equal((await call("/api/admin/casino/backshot", { cookie: a })).status, 403);
+  assert.equal((await call("/api/admin/casino/backshot/settings", { method: "POST", cookie: a, body: { backshotFlagChips: 1 } })).status, 403);
+  assert.equal((await call("/api/admin/casino/backshot/settings", { method: "POST", cookie: admin, body: { nope: 1 } })).status, 400);
+  const saved = await call("/api/admin/casino/backshot/settings", { method: "POST", cookie: admin, body: { backshotFlagChips: 500 } });
+  assert.equal(saved.json.backshotFlagChips, 500);
+  const next = (await call("/api/casino/backshot/open", { method: "POST", cookie: b, body: { wager: "winner", amount: 600 } })).json;
+  assert.equal((await call("/api/admin/casino/backshot", { cookie: admin })).json.tables[0].id, next.id);
+  const voided = await call("/api/admin/casino/backshot/void", { method: "POST", cookie: admin, body: { id: next.id } });
+  assert.equal(voided.json.status, "cancelled");
+  assert.deepEqual(store.adminLog(10).map((x) => x.action).filter((x) => x.startsWith("backshot")).sort(), ["backshot setting", "backshot void match"]);
+  stream.close();
+});
+

@@ -331,6 +331,56 @@ CREATE TABLE backshot_tournament_results (
   PRIMARY KEY (tournament_id, user_id)
 );
 `,
+  // 10: Backshot Billiards tables and matches. Seat a is whoever opened the table.
+  // Chips are held (ledger kind backshot_hold) while a match is on and paid back
+  // out (backshot_pay) when it ends, so the books balance at every step.
+  `
+CREATE TABLE backshot_matches (
+  id TEXT PRIMARY KEY,
+  status TEXT NOT NULL,
+  wager TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  player_a TEXT NOT NULL,
+  player_b TEXT,
+  season_id INTEGER,
+  tournament_id TEXT,
+  server_seed TEXT NOT NULL,
+  server_hash TEXT NOT NULL,
+  client_seed_a TEXT,
+  client_seed_b TEXT,
+  breaker INTEGER,
+  rack_no INTEGER NOT NULL DEFAULT 0,
+  state TEXT,
+  shots INTEGER NOT NULL DEFAULT 0,
+  deadline INTEGER,
+  away_a INTEGER,
+  away_b INTEGER,
+  hold_a INTEGER NOT NULL DEFAULT 0,
+  hold_b INTEGER NOT NULL DEFAULT 0,
+  pay_a INTEGER,
+  pay_b INTEGER,
+  winner TEXT,
+  end_reason TEXT,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  ended_at INTEGER,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX backshot_matches_status ON backshot_matches (status, updated_at);
+CREATE INDEX backshot_matches_a ON backshot_matches (player_a, ended_at);
+CREATE INDEX backshot_matches_b ON backshot_matches (player_b, ended_at);
+CREATE TABLE backshot_shots (
+  match_id TEXT NOT NULL REFERENCES backshot_matches (id),
+  n INTEGER NOT NULL,
+  rack_no INTEGER NOT NULL,
+  seat INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  input TEXT NOT NULL,
+  outcome TEXT,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (match_id, n)
+);
+`,
 ];
 
 export interface Player {
@@ -428,7 +478,7 @@ export interface CasinoEvent {
   data: Record<string, unknown>;
 }
 
-export type LedgerKind = "grant" | "bet" | "payout" | "bonus" | "daily" | "freespin" | "season" | "adjust" | "bustin_give" | "bustin_get";
+export type LedgerKind = "grant" | "bet" | "payout" | "bonus" | "daily" | "freespin" | "season" | "adjust" | "bustin_give" | "bustin_get" | "backshot_hold" | "backshot_pay";
 
 export class CasinoStore {
   readonly #db: Database.Database;

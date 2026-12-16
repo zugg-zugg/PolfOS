@@ -20,6 +20,9 @@ import { casinoRoutes } from "./casino-routes.ts";
 import type { BlackjackGame } from "../casino/blackjack-game.ts";
 import type { MinesGame } from "../casino/mines-game.ts";
 import { blackjackRoutes } from "./blackjack-routes.ts";
+import type { BackshotGame } from "../casino/backshot-game.ts";
+import type { BackshotStats } from "../casino/backshot-stats.ts";
+import { type BackshotStreams, backshotRoutes } from "./backshot-routes.ts";
 import { type BustinDeps, bustinPublic, bustinRoutes } from "./bustin-routes.ts";
 import { minesRoutes } from "./mines-routes.ts";
 import { AWAY_MAX, MESSAGE_MAX, Messenger, MessengerError } from "./messenger.ts";
@@ -51,6 +54,8 @@ export interface PortalDeps {
   blackjack?: BlackjackGame;
   /** Bustin.tv. Absent: its routes don't exist. */
   bustin?: BustinDeps;
+  /** Backshot Billiards, on the same casino books. Absent: its routes don't exist. */
+  backshot?: { game: BackshotGame; stats: BackshotStats; streams: BackshotStreams };
   /** The media library, so admins can find videos to add. */
   library?: Library;
   now?: () => number;
@@ -296,6 +301,9 @@ export function createPortalServer(deps: PortalDeps): Server {
     ...(deps.casino ? casinoRoutes({ casino: deps.casino, store, now }) : {}),
     ...(deps.mines ? minesRoutes({ mines: deps.mines, store, now }) : {}),
     ...(deps.blackjack ? blackjackRoutes({ blackjack: deps.blackjack, store, now }) : {}),
+    ...(deps.backshot
+      ? backshotRoutes({ backshot: deps.backshot.game, stats: deps.backshot.stats, streams: deps.backshot.streams, store, headers, now, streaming: STREAMING })
+      : {}),
     ...(deps.bustin ? bustinRoutes({ ...deps.bustin, key, store, messenger, streamUrl: deps.streamUrl, headers, now, streaming: STREAMING }) : {}),
     ...adminRoutes({ store, settings: deps.settings, log, now, logDir: deps.logDir, messenger, library: deps.library }),
 
@@ -303,6 +311,7 @@ export function createPortalServer(deps: PortalDeps): Server {
       await viewers.logout(req.headers.cookie);
       messenger.endSession(viewer.session);
       deps.bustin?.chat.endSession(viewer.session);
+      deps.backshot?.streams.endSession(viewer.session);
       res.setHeader("Set-Cookie", sessionCookie("", 0, secureCookies));
       return { ok: true };
     },
