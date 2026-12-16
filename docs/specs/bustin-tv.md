@@ -1,6 +1,6 @@
 # Spec: Bustin.tv
 
-Written by: Claude Code · Built by: Claude Code · Status: in progress
+Written by: Claude Code · Built by: Claude Code · Status: done (owner checked streaming from OBS, subscribing and chat live on 2026-12-15)
 
 ## Context
 Bustin.tv is a live-streaming site inside PolfOS, a play on a 2007-era streaming site, shown in
@@ -210,6 +210,6 @@ Move and resize the owner's logo; make splat, favicon and badge.
 ### [x] 14. Control Panel: Bustin.tv tab
 Settings, live channels (end stream, disable channel), emote reports, chat log search, events.
 
-### [~] 15. Docs and a full check (docs, typecheck and tests done; the browser check with MediaMTX and OBS is left for the owner)
+### [x] 15. Docs and a full check
 `docs/bustin-tv.md` (how to stream, rules, logging), README, ARCHITECTURE, AGENTS. `npm run
 typecheck`, `npm test`, a browser check with a local MediaMTX and OBS-like ffmpeg publisher.
