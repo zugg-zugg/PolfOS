@@ -1023,9 +1023,16 @@ test("Bustin.tv: a channel, its stream token, chat, chips, emotes and the admin 
   assert.equal((await post("/api/admin/bustin/settings", admin, { bustinMaxLive: 3 })).json.bustinMaxLive, 3);
   const log = (await call("/api/admin/bustin/chat-log?channel=zug&q=hi", { cookie: admin })).json;
   assert.equal(log[0].body, "hi!");
-  const events = (await call("/api/admin/bustin/events", { cookie: admin })).json.map((e: { type: string }) => e.type);
+  const newest = (await call("/api/admin/bustin/events", { cookie: admin })).json as { id: number }[];
+  assert.ok(newest.length > 1 && newest[0]!.id > newest[1]!.id, "the newest come first");
+  const older = (await call(`/api/admin/bustin/events?before=${newest[0]!.id}`, { cookie: admin })).json as { id: number }[];
+  assert.equal(older[0]!.id, newest[1]!.id);
+  const events = (await call("/api/admin/bustin/events?after=0", { cookie: admin })).json.map((e: { type: string }) => e.type);
   for (const type of ["bustin.channel.create", "bustin.stream.start", "bustin.chat.message", "bustin.donation", "bustin.sub", "bustin.emote.upload", "bustin.emote.report"]) {
     assert.ok(events.includes(type), type);
   }
   assert.equal((await post("/api/admin/bustin/disable", admin, { channel: "zug", disabled: true })).json.disabled, true);
+  const history = (await call("/api/admin/audit", { cookie: admin })).json.map((r: { action: string }) => r.action);
+  assert.ok(history.includes("bustin setting"));
+  assert.ok(history.includes("bustin disable channel"));
 });

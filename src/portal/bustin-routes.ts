@@ -98,6 +98,10 @@ export function bustinRoutes(o: BustinDeps & {
   };
 
   /** A channel as cards and pages show it. */
+  /** Every change made from the Control Panel goes in the admin history too. */
+  const audit = (viewer: Viewer, action: string, detail: Record<string, unknown>) =>
+    o.store.logAdmin(viewer.userId, viewer.name, action, JSON.stringify(detail), o.now());
+
   const card = (c: Channel) => {
     const b = bustin.store.openBroadcast(c.userId);
     return {
@@ -326,30 +330,36 @@ export function bustinRoutes(o: BustinDeps & {
 
     "POST /api/admin/bustin/settings": async ({ req, viewer }) => {
       const changes = parse(Bodies.settings, await readJson(req));
-      return bustin.setSettings(viewer.userId, changes as Partial<Record<BustinSetting, number>>);
+      const settings = bustin.setSettings(viewer.userId, changes as Partial<Record<BustinSetting, number>>);
+      for (const [key, value] of Object.entries(changes)) audit(viewer, "bustin setting", { key, value });
+      return settings;
     },
 
     "POST /api/admin/bustin/end-stream": async ({ req, viewer }) => {
       const { channel } = parse(Bodies.channel, await readJson(req));
       await bustin.endStream(viewer.userId, named(channel).userId);
+      audit(viewer, "bustin end stream", { channel });
       return { ok: true };
     },
 
     "POST /api/admin/bustin/disable": async ({ req, viewer }) => {
       const { channel, disabled } = parse(Bodies.disable, await readJson(req));
       const c = await bustin.setDisabled(viewer.userId, named(channel).userId, disabled);
+      audit(viewer, disabled ? "bustin disable channel" : "bustin enable channel", { channel });
       return { disabled: c.disabledAt !== null };
     },
 
     "POST /api/admin/bustin/emote/delete": async ({ req, viewer }) => {
       const { id, reason } = parse(Bodies.emoteId, await readJson(req));
       emotes.delete({ userId: viewer.userId, admin: true }, id, reason ?? "");
+      audit(viewer, "bustin delete emote", { id, reason: reason ?? "" });
       return { ok: true };
     },
 
     "POST /api/admin/bustin/emote/dismiss": async ({ req, viewer }) => {
       const { id } = parse(Bodies.emoteId, await readJson(req));
       emotes.dismissReports(viewer.userId, id);
+      audit(viewer, "bustin dismiss emote reports", { id });
       return { ok: true };
     },
 
@@ -368,7 +378,12 @@ export function bustinRoutes(o: BustinDeps & {
       });
     },
 
-    "GET /api/admin/bustin/events": ({ url }) => bustin.events(Number(url.searchParams.get("after")) || 0, EVENTS_PAGE),
+    // `after` pages forward (oldest first); otherwise the newest come first, paging back with `before`.
+    "GET /api/admin/bustin/events": ({ url }) => {
+      const p = url.searchParams;
+      if (p.has("after")) return bustin.events(Number(p.get("after")) || 0, EVENTS_PAGE);
+      return bustin.store.recentEvents(Number(p.get("before")) || 0, EVENTS_PAGE);
+    },
   };
 
   return Object.fromEntries(Object.entries(routes).map(([k, fn]) => [k, wrap(fn)]));

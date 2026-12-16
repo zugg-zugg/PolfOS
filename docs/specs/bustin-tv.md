@@ -192,22 +192,22 @@ PNG/GIF header check, size and dimension limits, files in `/data/bustin/emotes/`
 ### [x] 8. Routes: `src/portal/bustin-routes.ts` and the overlay endpoint
 Viewer, streamer, mod and admin routes; `/bustin/overlay/events?key=` (no cookie, key only). Tests.
 
-### [ ] 9. Navigator: sites, Location bar, Bookmarks
+### [x] 9. Navigator: sites, Location bar, Bookmarks
 Split `wiki.js` into the browser shell (`navigator.js`) and sites (wiki, Bustin.tv). Desktop shortcut.
 
-### [ ] 10. Bustin.tv pages: front page, channel page, player and chat
+### [x] 10. Bustin.tv pages: front page, channel page, player and chat
 `bustin.js`, `bustin.css`. The player reuses `tv.js`'s hls.js setup with the channel's path.
 
-### [ ] 11. Bustin On, subs, follows and alerts in the page
+### [x] 11. Bustin On, subs, follows and alerts in the page
 Spitball animation and splat queue, dialogs, go-live balloons via `os.balloon`.
 
-### [ ] 12. Dashboard and the OBS overlay page
+### [x] 12. Dashboard and the OBS overlay page
 `bustin-dashboard.js`, `overlay.html` + `overlay.js`.
 
-### [ ] 13. Logo assets
+### [x] 13. Logo assets
 Move and resize the owner's logo; make splat, favicon and badge.
 
-### [ ] 14. Control Panel: Bustin.tv tab
+### [x] 14. Control Panel: Bustin.tv tab
 Settings, live channels (end stream, disable channel), emote reports, chat log search, events.
 
 ### [ ] 15. Docs and a full check

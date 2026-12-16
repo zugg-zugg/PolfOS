@@ -507,7 +507,16 @@ export class BustinStore {
   // ---- events ----
 
   events(afterId: number, limit: number): CasinoEvent[] {
-    return this.#all("SELECT * FROM events WHERE id > ? AND type LIKE 'bustin.%' ORDER BY id LIMIT ?", afterId, limit).map((r) => ({
+    return this.#eventRows(this.#all("SELECT * FROM events WHERE id > ? AND type LIKE 'bustin.%' ORDER BY id LIMIT ?", afterId, limit));
+  }
+
+  /** The newest events first, older than `beforeId` (0 = from the newest): for paging back in the Control Panel. */
+  recentEvents(beforeId: number, limit: number): CasinoEvent[] {
+    return this.#eventRows(this.#all("SELECT * FROM events WHERE (? = 0 OR id < ?) AND type LIKE 'bustin.%' ORDER BY id DESC LIMIT ?", beforeId, beforeId, limit));
+  }
+
+  #eventRows(rows: Row[]): CasinoEvent[] {
+    return rows.map((r) => ({
       id: r.id as number,
       at: r.at as number,
       type: r.type as string,
