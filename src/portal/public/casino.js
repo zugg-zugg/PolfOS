@@ -7,6 +7,7 @@ import * as sound from "./sounds.js";
 import { createMinesVerifier, minesArt, mult as minesMult } from "./mines.js";
 import { bayouArt, bayouHistoryText, createBayouVerifier } from "./bayou.js";
 import { createBlackjackVerifier } from "./blackjack.js";
+import { createBackshotVerifier, drawBall } from "./backshot-shared.js";
 
 const BP = 10_000;
 const RISKS = [["low", "Low"], ["medium", "Medium"], ["high", "High"]];
@@ -17,6 +18,8 @@ const KENO_RISKS = [["classic", "Classic"], ["low", "Low"], ["medium", "Medium"]
  * the Featured Game spotlight, which rotates through the playable games.
  */
 const GAMES = [
+  { id: "backshot", added: "2026-12-15", name: "Backshot Billiards", text: "8-ball against other players. Play for chips or for fun.", art: backshotArt, bg: "var(--felt)",
+    hook: "PLAYER VS PLAYER", pitch: "Rack 'em up against another player! Bet chips winner-takes-all or per ball, or play a friendly. Climb the rating board and keep your stats forever." },
   { id: "dice", added: "2026-12-15", name: "Dice", text: "Roll under or over your number. Up to 9,900×!", art: diceArt, bg: "var(--felt)",
     hook: "UP TO 9,900×", pitch: "Pick your own odds, from 0.01 % to 98 %, then roll under or over the line. Long shots pay up to 9,900× your bet. Auto mode bets for you." },
   { id: "bayou", added: "2026-12-15", name: "Bayou Big Wheel", text: "Spin the riverboat wheel. A free spin every day!", art: bayouArt, bg: "url(/img/bayou/deck-1.png) center/cover",
@@ -506,6 +509,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
         h("h3", {}, "Blackjack"), "Bet and press Deal. Get closer to 21 than the dealer without going over. Picture cards count 10 and aces 1 or 11. Hit takes a card, Stand keeps your hand, Double doubles your bet for exactly one more card, and Split turns a pair into two hands (up to 4; split aces get one card each). Blackjack pays 3 to 2, other wins 1 to 1, and a tie gets your bet back. The dealer stands on soft 17 and checks for blackjack first. When the dealer shows an ace you can buy insurance for half your bet; it pays 2 to 1 if the dealer has blackjack. Cards come from an endless deck, so counting cards doesn't help. Blackjack's house edge comes from its rules: about 0.5 % with perfect play. Leave a round too long and your hands stand for you.",
         h("h3", {}, "Bayou Big Wheel"), "Pick a chip value and click the symbols to put chips on them, then spin. The wheel has 54 segments: the fewer a symbol has, the more it pays (the multiplier on each plaque includes your chip). Land the Polfwack Belle and the bonus wheel spins: chips on the Belle pay whatever it lands on, up to 200×. Land Free Spin and your same bet spins 3 more times for free. Every symbol returns about 99 % over many spins. Once every 24 hours you get a free spin on the house: each symbol pays a fixed prize, and the Belle's is multiplied by the bonus wheel. A new season gives everyone their free spin back.",
         h("h3", {}, "Dice"), "Pick a win chance (or drag the slider, or type a multiplier) and choose Roll Under or Roll Over. The casino rolls a number from 0.00 to 99.99. Land on the winning side of your target and you win your bet times the multiplier. The lower the chance, the bigger the win, and every chance returns about 99 % over many bets. A win always pays at least 1.01×. Auto mode places bets for you, with on-win and on-loss bet changes and stop-on-profit and loss limits.",
+        h("h3", {}, "Backshot Billiards"), "8-ball against another player. Open a table (winner takes all, per ball, or a friendly for no chips) or join one. Each match is one rack. Aim with the pointer, set power and spin, and shoot; the server plays every shot out, so everyone at the table and everyone watching sees the same thing. The house takes nothing and no bonuses apply, but chip matches with a winner earn XP. Your rating and pool stats stay with you for good. The full rules are on the game's Rules tab.",
         h("h3", {}, "Provably fair"), "Before you play you see a fingerprint (hash) of the casino's secret seed. You can set your own seed too. When you change seeds the old secret is revealed, and anyone can recompute every drop made with it in the Provably Fair window."));
     }
     return [seasonClock(), spotlight(), punchCard(), feature(), room()];
@@ -891,6 +895,7 @@ export function createFairness({ os, onSignedOut }) {
   const minesBox = createMinesVerifier();
   const blackjackBox = createBlackjackVerifier();
   const bayouBox = createBayouVerifier();
+  const backshotBox = createBackshotVerifier();
   let tables = null;
   let keno = null;
   let dice = null;
@@ -925,7 +930,8 @@ export function createFairness({ os, onSignedOut }) {
       out),
     minesBox.el,
     blackjackBox.el,
-    bayouBox.el);
+    bayouBox.el,
+    backshotBox.el);
 
   async function load() {
     try {
@@ -1071,6 +1077,7 @@ export function createFairness({ os, onSignedOut }) {
     close() {
       unwatch();
       window.removeEventListener("pc:verify", prefill);
+      backshotBox.close();
     },
   };
 }
@@ -1141,6 +1148,37 @@ function kenoArt() {
   t.textContent = "KENO";
   s.append(t);
   return s;
+}
+
+function backshotArt() {
+  const c = h("canvas", { width: 240, height: 152, style: "width:120px;height:76px" });
+  const g = c.getContext("2d");
+  g.fillStyle = "#6b3a1a";
+  g.fillRect(0, 0, 240, 152);
+  g.fillStyle = "#138a3b";
+  g.fillRect(14, 14, 212, 124);
+  g.fillStyle = "#050505";
+  for (const [x, y] of [[16, 16], [120, 14], [224, 16], [16, 136], [120, 138], [224, 136]]) {
+    g.beginPath();
+    g.arc(x, y, 9, 0, Math.PI * 2);
+    g.fill();
+  }
+  // A little rack, the cue ball and a cue lining up the break.
+  const balls = [1, 9, 2, 10, 8, 3, 11, 4, 12, 13];
+  let i = 0;
+  for (let row = 0; row < 4; row++) for (let k = 0; k <= row; k++) drawBall(g, balls[i++], 150 + row * 13, 76 + (2 * k - row) * 7.5, 7.2);
+  drawBall(g, 0, 64, 76, 7.2);
+  g.strokeStyle = "#e8d3a2";
+  g.lineWidth = 4;
+  g.beginPath();
+  g.moveTo(50, 76);
+  g.lineTo(4, 76);
+  g.stroke();
+  g.fillStyle = "#ffd700";
+  g.font = "bold 22px Arial Black, Tahoma";
+  g.textAlign = "center";
+  g.fillText("8-BALL", 120, 130);
+  return c;
 }
 
 function diceArt() {

@@ -509,7 +509,7 @@ and `respins`), `bet.bonus`, `bet.rejected` (reasons `disabled`, `symbol`, `amou
 (`game: "bayou-free"`, `prizes`, `landed`, `bonusBp`, `payout`, `balanceAfter`, the seeds and nonce),
 `freespin.rejected` (`season`, `player`, `notReady`) and `freespin.error`.
 
-## Backshot Billiards (being built)
+## Backshot Billiards (tournaments still to come)
 
 Player-vs-player 8-ball. The house takes nothing and VIP and punch card bonuses don't apply.
 
@@ -543,3 +543,14 @@ Player-vs-player 8-ball. The house takes nothing and VIP and punch card bonuses 
   - **Open tables** nobody joins close after 30 minutes and hand the stake back (end reason `expired`).
   - **Settings** (Control Panel, Casino tab, Backshot Billiards): `backshotEnabled`, `backshotFlagChips`, `backshotXpBp`.
   - **Events:** `backshot.open`, `backshot.join`, `backshot.end`, `backshot.flag`, `backshot.xp`.
+- **The table window** (`src/portal/public/backshot.js` and `.css`, shared drawing and the rack check in
+  `backshot-shared.js`): a lobby with Tables, Watch, Leaderboard, My Stats and Rules tabs, and the table
+  itself. Players aim with the pointer (click to lock, arrow keys to fine-tune), set power and spin, and
+  shoot. On the 8 they click a pocket to call it. Everyone at the table plays back the same frames from
+  the match stream (`/api/casino/backshot/events?id=`). Each stream gets the match with its own seat in
+  `you`; the game itself sends it with `you: null`. The cloth and rail colours are CSS variables
+  (`--bs-felt` and friends), so each theme can repaint the table.
+  - **Provably Fair:** the casino's Provably Fair window has a Backshot box. A finished match's
+    Check fairness button fills it in; it rebuilds the rack and the breaker and checks the seed's hash.
+  - **Control Panel** (`backshot-admin.js`): the three settings, plus every open table and live match with
+    a Call off button (draw, chips back, in the admin history).

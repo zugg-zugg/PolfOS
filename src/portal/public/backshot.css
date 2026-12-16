@@ -1,0 +1,85 @@
+/* Polfwack Casino: Backshot Billiards. Uses the UI kit in casino.css (.pc, .board, .below, .status, .kit, .led). */
+
+.pc.backshot { display: flex; flex-direction: column; background: var(--beige);
+  /* The table's colours: the canvas reads these, so each theme can repaint it. */
+  --bs-felt: #138a3b; --bs-felt-dark: #075a22; --bs-rail: #7a4420; --bs-rail-dark: #40200a; --bs-sight: #f5e9c8; }
+.pc.backshot .bs-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+
+/* ---- the table ---- */
+.pc.backshot .bs-top { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: stretch; padding: 8px 8px 0; }
+.pc.backshot .bs-plate { padding: 4px 8px; border: 2px solid; border-color: #fff #808080 #808080 #fff; background: linear-gradient(#fff, #e7e3d0); min-width: 0; }
+.pc.backshot .bs-plate.on { border-color: var(--gold); box-shadow: 0 0 8px #ffd700aa; background: linear-gradient(#fffbe0, #f3e6a6); }
+.pc.backshot .bs-name { font: bold 13px "Trebuchet MS", Tahoma; color: var(--navy); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc.backshot .bs-group { color: #444; }
+.pc.backshot .bs-away { color: var(--red); font-weight: bold; }
+.pc.backshot .bs-left { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; min-height: 16px; margin-top: 2px; }
+.pc.backshot .bs-mid { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.pc.backshot .bs-mid small { color: #444; text-align: center; }
+.pc.backshot .bs-clock { position: static; min-width: 46px; text-align: center; color: #3f3; text-shadow: 0 0 5px #0f0; }
+.pc.backshot .bs-clock.low { color: var(--led); text-shadow: 0 0 6px #f00; }
+
+.pc.backshot .bs-board { position: relative; flex: 1 0 260px; padding: 6px; background: #1b1b1b; }
+/* The table keeps its shape (cloth plus rails) and fills whatever room the window gives it. */
+.pc.backshot .bs-fit { position: absolute; inset: 6px; container-type: size; display: grid; place-items: center; }
+/* Cloth 1.981 × 0.991 m plus 0.075 m of rail all round (RAIL in backshot.js): 2.131 × 1.141. */
+.pc.backshot .bs-canvas { display: block; width: min(100cqw, 186.77cqh); aspect-ratio: 2.131 / 1.141; cursor: crosshair; touch-action: none; }
+.pc.backshot .bs-canvas:focus-visible { outline: 2px dotted #fff; outline-offset: 2px; }
+
+.pc.backshot .bs-banner { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 80%; padding: 12px 16px; text-align: center;
+  background: var(--navy); color: #fff; border: 3px solid var(--gold); box-shadow: 0 0 0 2px #000, 0 6px 20px #000a; }
+.pc.backshot .bs-result { font: bold 15px "Trebuchet MS", Tahoma; margin-bottom: 6px; }
+.pc.backshot .bs-banner .bs-up { color: #6f6; font: bold 20px "Arial Black", Tahoma; }
+.pc.backshot .bs-banner .bs-down { color: #f77; font: bold 20px "Arial Black", Tahoma; }
+.pc.backshot .bs-banner .bs-flexend { justify-content: center; margin-top: 8px; }
+
+.pc.backshot .bs-below { grid-template-columns: minmax(0, 1fr) 230px; padding-top: 8px; }
+.pc.backshot .bs-flex { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pc.backshot .bs-flex input[type="range"] { flex: 1; min-width: 100px; }
+.pc.backshot .bs-hint { margin-top: 6px; padding: 4px 6px; background: var(--tip); border: 1px solid #000; min-height: 16px; }
+.pc.backshot .bs-shoot { display: flex; gap: 8px; align-items: center; }
+.pc.backshot .bs-spinbox { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 92px; }
+.pc.backshot .bs-spinbox small { color: #555; text-align: center; font-size: 10px; }
+.pc.backshot .bs-spin { width: 64px; height: 64px; cursor: pointer; border-radius: 50%; background: #2a2a2a; padding: 2px; }
+.pc.backshot .bs-shoot .go { flex: 1; height: 64px; font-size: 20px; background: linear-gradient(#4cb83a, var(--go) 50%, #1d6612); }
+
+/* ---- the lobby ---- */
+.pc.backshot .bs-lobby { padding: 8px 10px; }
+.pc.backshot .bs-logo { font: 900 26px/1 "Arial Black", Arial; color: var(--gold); text-shadow: 2px 2px 0 var(--red), 3px 3px 0 #000;
+  padding: 10px 12px; background: linear-gradient(90deg, var(--bs-felt-dark), var(--bs-felt) 60%, var(--bs-felt-dark)); border: 2px solid var(--gold); }
+.pc.backshot .bs-logo small { display: block; margin-top: 4px; font: bold 12px Verdana; color: #fff; text-shadow: 1px 1px #000; letter-spacing: 2px; }
+.pc.backshot .bs-tabs { display: flex; margin: 8px 0; border: 1px solid var(--field); border-radius: 3px; overflow: hidden; }
+.pc.backshot .bs-tabs button { flex: 1; height: 24px; border: 0; background: linear-gradient(#fff, #ece9d8); font: 11px Tahoma; cursor: pointer; }
+.pc.backshot .bs-tabs button + button { border-left: 1px solid var(--field); }
+.pc.backshot .bs-tabs button.on { background: #316ac5; color: #fff; font-weight: bold; }
+.pc.backshot .bs-pane h3 { color: var(--link); font: bold 14px "Trebuchet MS"; margin: 10px 0 4px; }
+.pc.backshot .bs-mine { padding: 8px; background: var(--tip); border: 1px solid #000; }
+.pc.backshot .go.bs-small { height: 26px; padding: 0 14px; font-size: 12px; }
+.pc.backshot .bs-note { display: block; color: #444; margin: 2px 0 6px; }
+.pc.backshot .bs-list { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--field); }
+.pc.backshot .bs-list th { text-align: left; padding: 3px 6px; background: linear-gradient(#fff, #e3e0cf); border-bottom: 1px solid var(--divider); font-weight: normal; }
+.pc.backshot .bs-list td { padding: 3px 6px; border-bottom: 1px solid #eee; }
+.pc.backshot .bs-list tr.me td { background: #fff6c0; font-weight: bold; }
+.pc.backshot .bs-up { color: #0a6a0a; font-weight: bold; }
+.pc.backshot .bs-down { color: var(--red); font-weight: bold; }
+.pc.backshot .bs-empty { color: #666; font-style: italic; }
+.pc.backshot .bs-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.pc.backshot .bs-stat { display: flex; flex-direction: column; align-items: center; padding: 6px; background: #000; border: 2px solid; border-color: #404040 #ccc #ccc #404040; }
+.pc.backshot .bs-stat b { color: var(--gold); font: bold 18px "Courier New", monospace; }
+.pc.backshot .bs-stat small { color: #ccc; }
+
+/* The rules: the desktop's Help app makes .help a two-column grid, so put it back to plain flow. */
+.pc .backshot-rules { display: block; height: auto; }
+
+/* ---- shared with the Provably Fair window ---- */
+.pc .bs-chip { vertical-align: middle; }
+.pc .bs-flexend { display: flex; gap: 6px; justify-content: flex-end; }
+.pc .bs-wide { width: 100%; }
+.pc .bs-triangle { display: flex; flex-direction: row; gap: 1px; margin: 4px 0; }
+.pc .bs-trow { display: flex; flex-direction: column; justify-content: center; gap: 1px; }
+
+/* ---- Christmas: red cloth, dark wood and gold sights ---- */
+body[data-casino-theme="christmas"] .pc.backshot { --bs-felt: #b3201b; --bs-felt-dark: #6d0f0c; --bs-rail: #3b2412; --bs-rail-dark: #1a0e05; --bs-sight: #ffd700; }
+body[data-casino-theme="christmas"] .pc.backshot .bs-plate.on { border-color: #1f9e47; box-shadow: 0 0 8px #1f9e47aa; background: linear-gradient(#f2fff4, #c9f0d2); }
+body[data-casino-theme="christmas"] .pc.backshot .bs-logo { border-color: #fff; text-shadow: 2px 2px 0 #0f6a2b, 3px 3px 0 #000; }
+body[data-casino-theme="christmas"] .pc.backshot .bs-banner { background: #8a1410; border-color: #fff; }
+body[data-casino-theme="christmas"] .pc.backshot .bs-tabs button.on { background: #0f6a2b; }
