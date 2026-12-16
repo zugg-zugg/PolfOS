@@ -1,0 +1,191 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { z } from "zod";
+import { BACKSHOT_SETTINGS, type BackshotGame, type TableEvent } from "../casino/backshot-game.ts";
+import type { BackshotStats } from "../casino/backshot-stats.ts";
+import { CasinoError } from "../casino/casino.ts";
+import type { Store } from "../core/store.ts";
+import { HttpError, type PortalHandler, parse, readJson } from "./server.ts";
+import type { Viewer } from "./viewers.ts";
+
+const matchId = z.string().uuid();
+const Bodies = {
+  open: z.object({ wager: z.enum(["winner", "ball"]), amount: z.int().min(0) }),
+  id: z.object({ id: matchId }),
+  place: z.object({ id: matchId, x: z.number(), y: z.number() }),
+  shoot: z.object({
+    id: matchId,
+    angle: z.number(),
+    power: z.number(),
+    spinX: z.number(),
+    spinY: z.number(),
+    calledPocket: z.int().min(0).max(5).nullable().optional(),
+  }),
+  settings: z.record(z.string(), z.int()),
+};
+
+const STREAMS_PER_USER = 6;
+const STREAMS_TOTAL = 2000;
+/** Streams check the viewer is still signed in this often. */
+const RECHECK_STREAM_MS = 5 * 60_000;
+const LEADERBOARD_MAX = 100;
+
+type Stream = { res: ServerResponse; userId: string; session: string; matchId: string | null };
+
+/**
+ * Live updates for Backshot Billiards. A browser opens one stream for the
+ * lobby (the list of open tables) or one per match, as a player or spectator.
+ * A player's streams on their own match are how the game knows they're still
+ * at the table: when the last one closes, their away time starts.
+ */
+export class BackshotStreams {
+  readonly #game: BackshotGame;
+  readonly #recheck: ((cookie: string | undefined) => Promise<boolean>) | undefined;
+  readonly #streams = new Set<Stream>();
+
+  constructor(game: BackshotGame, recheck?: (cookie: string | undefined) => Promise<boolean>) {
+    this.#game = game;
+    this.#recheck = recheck;
+    game.subscribe((id, e) => this.#send(id, e));
+    game.setPresence((userId, matchId) => [...this.#streams].some((s) => s.userId === userId && s.matchId === matchId));
+  }
+
+  connect(viewer: Viewer, matchId: string | null, req: IncomingMessage, res: ServerResponse, headers: Record<string, string>): boolean {
+    const mine = [...this.#streams].filter((s) => s.userId === viewer.userId).length;
+    if (mine >= STREAMS_PER_USER || this.#streams.size >= STREAMS_TOTAL) return false;
+    const view = matchId ? this.#game.match(matchId, viewer.userId) : null;
+    res.writeHead(200, { ...headers, "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" });
+    res.write("retry: 5000\n\n");
+    const stream: Stream = { res, userId: viewer.userId, session: viewer.session, matchId };
+    this.#streams.add(stream);
+    const playing = view !== null && view.you !== null;
+    if (playing) this.#game.present(viewer.userId, true);
+    if (view) res.write(`event: match\ndata: ${JSON.stringify({ type: "match", match: view })}\n\n`);
+
+    const cookie = req.headers.cookie;
+    const recheck = this.#recheck
+      ? setInterval(async () => {
+          if (!(await this.#recheck!(cookie).catch(() => false))) res.end();
+        }, RECHECK_STREAM_MS)
+      : undefined;
+    recheck?.unref();
+    const done = () => {
+      clearInterval(recheck);
+      if (!this.#streams.delete(stream)) return;
+      const stillHere = [...this.#streams].some((s) => s.userId === stream.userId && s.matchId === stream.matchId);
+      if (!playing || stillHere) return;
+      try {
+        this.#game.present(stream.userId, false);
+      } catch {
+        // Shutting down: the database is already closed. The away clock only matters while running.
+      }
+    };
+    res.on("close", done);
+    res.on("error", done);
+    return true;
+  }
+
+  /** Closes a session's streams, after logging off. */
+  endSession(session: string): void {
+    for (const s of this.#streams) if (s.session === session) s.res.end();
+  }
+
+  #send(matchId: string | null, e: TableEvent): void {
+    const chunk = `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`;
+    for (const s of this.#streams) {
+      // Lobby streams hear about the table list; match streams hear about their match.
+      if (s.matchId === matchId) s.res.write(chunk);
+    }
+  }
+}
+
+function wrap(fn: PortalHandler): PortalHandler {
+  return async (ctx) => {
+    try {
+      return await fn(ctx);
+    } catch (error) {
+      if (error instanceof CasinoError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
+  };
+}
+
+/**
+ * Backshot Billiards on the portal: the game under /api/casino/backshot, and
+ * its Control Panel section under /api/admin/casino/backshot (admin role only;
+ * every change also goes in the admin history, as does possible chip dumping).
+ */
+export function backshotRoutes(o: {
+  backshot: BackshotGame;
+  stats: BackshotStats;
+  streams: BackshotStreams;
+  store: Store;
+  headers: Record<string, string>;
+  now: () => number;
+  streaming: unknown;
+}): Record<string, PortalHandler> {
+  const { backshot: game, stats } = o;
+  game.onFlag((f) => {
+    o.store.logAdmin("system", "Backshot Billiards", "backshot chip dumping flag", JSON.stringify(f), o.now());
+  });
+
+  const routes: Record<string, PortalHandler> = {
+    "GET /api/casino/backshot": ({ viewer }) => game.info(viewer.userId),
+    "GET /api/casino/backshot/live": () => game.live(),
+    "GET /api/casino/backshot/match": ({ url, viewer }) => game.match(parse(matchId, url.searchParams.get("id")), viewer.userId),
+    "GET /api/casino/backshot/match/log": ({ url }) => game.log(parse(matchId, url.searchParams.get("id"))),
+
+    "GET /api/casino/backshot/events": ({ req, res, url, viewer }) => {
+      const id = url.searchParams.get("id");
+      if (!o.streams.connect(viewer, id ? parse(matchId, id) : null, req, res, o.headers)) throw new HttpError(429, "Too many tables open.");
+      return o.streaming;
+    },
+
+    "GET /api/casino/backshot/stats": ({ url, viewer }) => {
+      const who = url.searchParams.get("user") || viewer.userId;
+      return { stats: stats.stats(who), history: stats.history(who), recent: game.recent(who) };
+    },
+    "GET /api/casino/backshot/leaderboard": ({ url }) =>
+      stats.leaderboard(Math.min(LEADERBOARD_MAX, Number(url.searchParams.get("limit")) || LEADERBOARD_MAX)),
+
+    "POST /api/casino/backshot/open": async ({ req, viewer }) => game.open(viewer.userId, parse(Bodies.open, await readJson(req))),
+    "POST /api/casino/backshot/cancel": async ({ req, viewer }) => game.cancel(viewer.userId, parse(Bodies.id, await readJson(req)).id),
+    "POST /api/casino/backshot/join": async ({ req, viewer }) => game.join(viewer.userId, parse(Bodies.id, await readJson(req)).id),
+    "POST /api/casino/backshot/concede": async ({ req, viewer }) => game.concede(viewer.userId, parse(Bodies.id, await readJson(req)).id),
+    "POST /api/casino/backshot/place": async ({ req, viewer }) => {
+      const { id, x, y } = parse(Bodies.place, await readJson(req));
+      return game.place(viewer.userId, id, x, y);
+    },
+    "POST /api/casino/backshot/shoot": async ({ req, viewer }) => {
+      const { id, calledPocket, ...shot } = parse(Bodies.shoot, await readJson(req));
+      return game.shoot(viewer.userId, id, shot, calledPocket ?? null);
+    },
+
+    // ---- Control Panel ----
+
+    "GET /api/admin/casino/backshot": () => ({
+      settings: game.settings(),
+      defaults: Object.fromEntries(Object.entries(BACKSHOT_SETTINGS).map(([k, v]) => [k, v.default])),
+      limits: BACKSHOT_SETTINGS,
+      tables: game.tables(),
+      live: game.live(),
+    }),
+
+    "POST /api/admin/casino/backshot/settings": async ({ req, viewer }) => {
+      const input = parse(Bodies.settings, await readJson(req));
+      for (const key of Object.keys(input)) if (!(key in BACKSHOT_SETTINGS)) throw new HttpError(400, `Unknown Backshot setting: ${key}`);
+      const settings = game.setSettings(viewer.userId, input);
+      for (const [key, value] of Object.entries(input)) {
+        o.store.logAdmin(viewer.userId, viewer.name, "backshot setting", JSON.stringify({ key, value }), o.now());
+      }
+      return settings;
+    },
+
+    "POST /api/admin/casino/backshot/void": async ({ req, viewer }) => {
+      const { id } = parse(Bodies.id, await readJson(req));
+      const match = game.adminVoid(viewer.userId, id);
+      o.store.logAdmin(viewer.userId, viewer.name, "backshot void match", JSON.stringify({ id, players: match.players.map((p) => p?.userId ?? null) }), o.now());
+      return match;
+    },
+  };
+  return Object.fromEntries(Object.entries(routes).map(([k, fn]) => [k, wrap(fn)]));
+}

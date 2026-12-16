@@ -522,3 +522,20 @@ Player-vs-player 8-ball. The house takes nothing and VIP and punch card bonuses 
   lifetime stats: match wins, losses and draws, early 8s, tournament wins and losses, and tournament
   prize chips. They are bragging rights only. **No season reset touches them.** A match or tournament is
   recorded once by its id, so a retry is safe. A draw is a match with no winner.
+- **Tables and matches** (`src/casino/backshot-game.ts`, migration 10, routes in `src/portal/backshot-routes.ts`):
+  a player opens a table (winner takes all, or per ball) and another joins. Casual matches are one rack.
+  Stakes are held when each player sits down (ledger kind `backshot_hold`; per ball holds 8 ball prices:
+  7 balls and the win) and paid out when the match ends (`backshot_pay`), in one transaction. One table
+  or match per player at a time.
+  - **Fairness:** each match has its own server seed; its hash shows from the start and the seed is
+    revealed at the end. Rack n = `floats(serverSeed, "clientSeedA:clientSeedB", n)`; rack 0's extra
+    float picks the breaker (seat a below 0.5). Every placement, shot and clock foul is in `backshot_shots`.
+  - **Clocks:** `tick()` runs every second. A 45 s shot clock is a foul. A player whose table streams are
+    all closed for 3 minutes forfeits; both away is a draw.
+  - **Endings:** a win, a concede, away, both away (draw), an admin calling it off (draw, chips back), or
+    the season ending (chips back, unrated). Open tables can be cancelled by their owner before anyone joins.
+  - **Chip dumping:** when one player's net winnings from the same opponent over 24 hours reach
+    `backshotFlagChips` (default 10,000; 0 = off), a `backshot.flag` event and a "backshot chip dumping
+    flag" line go in the admin history, once as it crosses the line.
+  - **Settings** (Control Panel, Casino tab, Backshot Billiards): `backshotEnabled`, `backshotFlagChips`.
+  - **Events:** `backshot.open`, `backshot.join`, `backshot.end`, `backshot.flag`.

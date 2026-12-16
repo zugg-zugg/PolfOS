@@ -8,6 +8,8 @@ import { Store } from "../core/store.ts";
 import { Casino } from "../casino/casino.ts";
 import { CasinoStore } from "../casino/store.ts";
 import { BlackjackGame } from "../casino/blackjack-game.ts";
+import { BackshotGame } from "../casino/backshot-game.ts";
+import { BackshotStats } from "../casino/backshot-stats.ts";
 import { MinesGame } from "../casino/mines-game.ts";
 import { securityFromEnv } from "../web/security.ts";
 import { Discord } from "./discord.ts";
@@ -15,6 +17,7 @@ import { Bustin, mediamtxApi } from "../bustin/bustin.ts";
 import { BustinChat } from "../bustin/chat.ts";
 import { BustinEmotes } from "../bustin/emotes.ts";
 import { BustinMoney } from "../bustin/money.ts";
+import { BackshotStreams } from "./backshot-routes.ts";
 import { createRelayAuthServer } from "./relay-auth.ts";
 import { createPortalServer } from "./server.ts";
 import { Viewers } from "./viewers.ts";
@@ -111,6 +114,11 @@ const bustin = new Bustin({
 bustin.startPoller();
 const viewers = new Viewers({ store, discord, roleId: c.roleId, adminRoleId: c.adminRoleId, secret: c.clientSecret, log });
 const money = new BustinMoney({ bustin, casinoStore });
+// Backshot Billiards: the shot clocks and away forfeits run every second.
+const backshotStats = new BackshotStats({ store: casinoStore });
+const backshot = new BackshotGame({ store: casinoStore, casino, stats: backshotStats, log });
+backshot.startClock();
+const backshotStreams = new BackshotStreams(backshot, async (cookie) => (await viewers.check(cookie)) !== undefined);
 const chat = new BustinChat({ bustin, money, log, recheck: async (cookie) => (await viewers.check(cookie)) !== undefined });
 const emotes = new BustinEmotes({ bustin, money, dir: env("BUSTIN_EMOTE_DIR", "/data/bustin/emotes") });
 chat.setEmotes(emotes.lookup);
@@ -131,6 +139,7 @@ const server = createPortalServer({
   mines,
   blackjack,
   bustin: { bustin, money, chat, emotes, rtmpUrl: c.rtmpUrl },
+  backshot: { game: backshot, stats: backshotStats, streams: backshotStreams },
   // Read-only, and only listed: the Control Panel searches it to build playlists.
   library: existsSync(mediaDir()) ? new Library(mediaDir(), () => store.libraryRoots()) : undefined,
 });
