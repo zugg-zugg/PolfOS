@@ -1,0 +1,96 @@
+// Backshot Billiards: the rules, written once. The table's Rules button and the
+// tournament bracket page both show this panel, so the two never disagree.
+// The numbers come from the server (`src/casino/backshot-rules.ts` and the
+// tournament settings), so the text always matches what the game enforces.
+
+import { h } from "./lib.js";
+
+const POCKET_NAMES = ["top left corner", "top side", "top right corner", "bottom left corner", "bottom side", "bottom right corner"];
+export const pocketName = (i) => POCKET_NAMES[i] ?? "a pocket";
+
+/** "45 seconds", "3 minutes". */
+function span(seconds) {
+  if (seconds % 60 === 0) {
+    const m = seconds / 60;
+    return `${m} minute${m === 1 ? "" : "s"}`;
+  }
+  return `${seconds} second${seconds === 1 ? "" : "s"}`;
+}
+
+/** "70 / 30" from basis points. */
+const shares = (bp) => bp.map((b) => `${b / 100}`).join(" / ");
+
+/** "5 to 8 players", "17 or more players". */
+function players(split) {
+  if (split.maxPlayers == null) return `${split.minPlayers} or more players`;
+  return `${split.minPlayers} to ${split.maxPlayers} players`;
+}
+
+/**
+ * The rules panel. `opts.shotClockSeconds` and `opts.forfeitSeconds` come from
+ * the table. Pass `opts.prizeSplits` (a list of
+ * `{ minPlayers, maxPlayers, sharesBp }`) on the bracket page to add how the
+ * prize pool is shared. Uses the casino's `.help` styles.
+ */
+export function rulesPanel({ shotClockSeconds, forfeitSeconds, prizeSplits = null }) {
+  return h("div", { class: "help backshot-rules" },
+    h("h3", {}, "Backshot Billiards: 8-ball"),
+    h("p", {}, "Two players, one table. Pot all of your balls, then pot the 8 to win the rack. Solids are 1 to 7 and stripes are 9 to 15."),
+
+    h("h3", {}, "The break"),
+    h("ul", {},
+      h("li", {}, "The breaker puts the cue ball anywhere behind the line, then breaks."),
+      h("li", {}, "If the breaker pots a ball and doesn't foul, they shoot again."),
+      h("li", {}, "The table stays open after the break. Nobody has a group yet."),
+      h("li", {}, "If the 8 drops on the break, the balls are racked again and the same player breaks."),
+    ),
+
+    h("h3", {}, "Your group"),
+    h("ul", {},
+      h("li", {}, "While the table is open, you can hit any ball first except the 8."),
+      h("li", {}, "The first ball you pot on a legal shot makes that group yours. Your opponent gets the other group."),
+      h("li", {}, "After that, you must hit one of your own balls first."),
+      h("li", {}, "Pot one of your balls and you shoot again. Otherwise it's your opponent's turn."),
+    ),
+
+    h("h3", {}, "Fouls"),
+    h("p", {}, "After any foul, your opponent gets ball in hand: they can put the cue ball anywhere on the table. It's a foul if you:"),
+    h("ul", {},
+      h("li", {}, "pot the cue ball (a scratch),"),
+      h("li", {}, "miss every ball,"),
+      h("li", {}, "hit the wrong ball first,"),
+      h("li", {}, "don't pot a ball and no ball touches a cushion after the hit, or"),
+      h("li", {}, `run out of time. You have ${span(shotClockSeconds)} for each shot.`),
+    ),
+
+    h("h3", {}, "The 8"),
+    h("ul", {},
+      h("li", {}, "Once all of your balls are down, you shoot at the 8. Pick a pocket before you shoot."),
+      h("li", {}, "Pot the 8 in that pocket without a foul and you win the rack."),
+      h("li", {}, "You lose the rack if you pot the 8 before your balls are down, in a pocket you didn't pick, or on a shot with a foul (including a scratch)."),
+    ),
+
+    h("h3", {}, "Wagers"),
+    h("ul", {},
+      h("li", {}, "Winner takes all: both players put up the same chips, and the winner gets them all."),
+      h("li", {}, "Per ball: at the end, you get the ball price for each of your balls that is off the table, however it went down, and you pay your opponent for each of theirs. Winning the rack earns one more ball price."),
+      h("li", {}, "Your chips are held when the match starts, so nobody can walk away owing. The house takes nothing."),
+      h("li", {}, "VIP and punch card bonuses don't apply to Backshot Billiards."),
+    ),
+
+    h("h3", {}, "Leaving the table"),
+    h("p", {}, `If you're away from the table for ${span(forfeitSeconds)}, you forfeit the match.`),
+
+    prizeSplits
+      ? [
+          h("h3", {}, "Tournament prizes"),
+          h("p", {}, "Matches are single elimination. How the prize pool is shared depends on how many players entered:"),
+          h("ul", {},
+            prizeSplits.map((s) =>
+              h("li", {}, `${players(s)}: ${s.sharesBp.length === 1 ? "winner takes all" : `${shares(s.sharesBp)} %`}`),
+            ),
+          ),
+        ]
+      : null,
+  );
+}
