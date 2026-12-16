@@ -14,6 +14,7 @@ import { startMessenger } from "./messenger.js";
 import { createAdmin } from "./admin.js";
 import { createCasinoLobby, createFairness, createHistory, createPlinkko, startSeasonNotices } from "./casino.js";
 import { createMines } from "./mines.js";
+import { createHilo } from "./hilo.js";
 import { createDice } from "./dice.js";
 import { createKeno } from "./keno.js";
 import { createBayou, createFreeSpinAd } from "./bayou.js";
@@ -294,6 +295,14 @@ const APPS = {
     size: [720, 760],
     pad: false,
     create: () => createMines({ os, onSignedOut: () => signedOut() }),
+  },
+  hilo: {
+    title: "Hilo — Polfwack Casino",
+    icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    casino: true,
+    size: [720, 760],
+    pad: false,
+    create: () => createHilo({ os, onSignedOut: () => signedOut() }),
   },
   keno: {
     title: "Keno — Polfwack Casino",

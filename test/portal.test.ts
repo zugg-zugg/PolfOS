@@ -14,6 +14,7 @@ import { Casino } from "../src/casino/casino.ts";
 import { CasinoStore } from "../src/casino/store.ts";
 import { BlackjackGame } from "../src/casino/blackjack-game.ts";
 import { MinesGame } from "../src/casino/mines-game.ts";
+import { HiloGame } from "../src/casino/hilo-game.ts";
 import { BackshotGame } from "../src/casino/backshot-game.ts";
 import { BackshotStats } from "../src/casino/backshot-stats.ts";
 import { BackshotStreams } from "../src/portal/backshot-routes.ts";
@@ -149,6 +150,7 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[], wit
   if (casinoStore) cleanup.push(() => casinoStore.close());
   const casino = casinoStore && new Casino({ store: casinoStore, log, now: () => clock.now });
   const mines = casinoStore && casino && new MinesGame({ store: casinoStore, casino, log, now: () => clock.now });
+  const hilo = casinoStore && casino && new HiloGame({ store: casinoStore, casino, log, now: () => clock.now });
   const blackjack = casinoStore && casino && new BlackjackGame({ store: casinoStore, casino, log, now: () => clock.now });
   // Bustin.tv rides on the casino. The fake relay reports whatever relayPaths holds.
   const relayPaths: RelayPath[] = [];
@@ -173,6 +175,7 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[], wit
     library: media && makeLibrary(dir, media),
     casino,
     mines,
+    hilo,
     blackjack,
     bustin: bustin && money && chat && emotes ? { bustin, money, chat, emotes, rtmpUrl: "rtmp://relay.example.test/bustin" } : undefined,
     backshot,
@@ -764,6 +767,64 @@ test("Mines on the portal: a round over HTTP, resume, admin-only settings and ta
   const types = events.map((e: any) => e.type);
   for (const type of ["mines.start", "mines.reveal", "settings.mines.enabled", "bet.rejected"]) assert.ok(types.includes(type), type);
   assert.ok(events.some((e: any) => e.type === "mines.start" && e.data.ip));
+});
+
+test("Hilo on the portal: a round over HTTP, a called shot, resume, admin-only settings and takings", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, store, clock } = await start(t, ADMIN, undefined, true);
+  const player = await login(user("400000000000000004"));
+  const admin = await login(user("500000000000000005", [ROLE, ADMIN]));
+  await call("/api/casino/enter", { method: "POST", cookie: player });
+
+  const state = (await call("/api/casino/hilo", { cookie: player })).json;
+  assert.equal(state.enabled, true);
+  assert.equal(state.shot.costBp, 2500);
+  assert.equal(state.shot.table[0].mark, 2);
+  assert.equal(state.round, null);
+  const started = await call("/api/casino/hilo/start", { method: "POST", cookie: player, body: { amount: 100, shot: 2 } });
+  assert.equal(started.status, 200);
+  assert.equal(started.json.balance, 20_000 - 125);
+  assert.equal(started.json.cards.length, 1);
+  // A reload brings the round back, still with only the face-up card.
+  const resumed = (await call("/api/casino/hilo", { cookie: player })).json;
+  assert.equal(resumed.round.id, started.json.id);
+  assert.equal(resumed.round.cards.length, 1);
+  assert.equal((await call("/api/casino/hilo/start", { method: "POST", cookie: player, body: { amount: 100 } })).status, 409);
+  assert.equal((await call("/api/casino/seeds/rotate", { method: "POST", cookie: player, body: {} })).status, 409);
+  assert.equal((await call("/api/casino/hilo/guess", { method: "POST", cookie: player, body: { guess: "sideways" } })).status, 400);
+  assert.equal((await call("/api/casino/hilo/skip", { method: "POST", cookie: player, body: {} })).status, 409, "no skips before the mark");
+  // Guess the likelier side until the round ends, or the mark is hit and it can be cashed out.
+  let r: any = started.json;
+  while (r.status === "open" && !r.canCashOut) {
+    clock.now += 300;
+    const g = r.options.reduce((a: any, o: any) => (o.ways > a.ways ? o : a));
+    r = (await call("/api/casino/hilo/guess", { method: "POST", cookie: player, body: { roundId: r.id, guess: g.guess } })).json;
+  }
+  if (r.status === "open") r = (await call("/api/casino/hilo/cashout", { method: "POST", cookie: player, body: {} })).json;
+  assert.notEqual(r.status, "open");
+  assert.equal(r.result.staked, 125);
+  const bets = (await call("/api/casino/bets", { cookie: player })).json;
+  assert.equal(bets[0].game, "hilo");
+  assert.equal(bets[0].detail.shot.mark, 2);
+
+  for (const path of ["/api/admin/casino/hilo"]) assert.equal((await call(path, { cookie: player })).status, 403);
+  assert.equal((await call("/api/admin/casino/hilo/settings", { method: "POST", cookie: player, body: { enabled: 0 } })).status, 403);
+  assert.equal((await call("/api/admin/casino/hilo/close", { method: "POST", cookie: player, body: { roundId: 1 } })).status, 403);
+  const saved = await call("/api/admin/casino/hilo/settings", { method: "POST", cookie: admin, body: { enabled: 0, shotCostBp: 5000 } });
+  assert.equal(saved.json.enabled, 0);
+  assert.equal(saved.json.shotCostBp, 5000);
+  assert.equal((await call("/api/admin/casino/hilo/settings", { method: "POST", cookie: admin, body: { nope: 1 } })).status, 400);
+  assert.equal((await call("/api/casino/hilo/start", { method: "POST", cookie: player, body: { amount: 10 } })).status, 403);
+  assert.deepEqual(store.adminLog(10).map((a) => a.action).sort(), ["hilo setting", "hilo setting"]);
+  const panel = (await call("/api/admin/casino/hilo", { cookie: admin })).json;
+  assert.equal(panel.takings.all.bets, 1);
+  assert.equal(panel.shots.all.rounds, 1);
+  assert.deepEqual(panel.open, []);
+  const events = (await call("/api/admin/casino/events?after=0", { cookie: admin })).json;
+  const types = events.map((e: any) => e.type);
+  for (const type of ["hilo.start", "settings.hilo.enabled", "bet.rejected"]) assert.ok(types.includes(type), type);
+  assert.ok(types.includes("hilo.guess") || types.includes("hilo.bust"), "the first guess was logged, right or wrong");
+  assert.ok(events.some((e: any) => e.type === "hilo.start" && e.data.ip));
 });
 
 test("Blackjack on the portal: rounds over HTTP, the hole card stays hidden, admin-only settings", async (t) => {

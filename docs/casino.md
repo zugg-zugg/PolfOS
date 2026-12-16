@@ -1,7 +1,7 @@
 # Polfwack Casino
 
 A desktop app on the watch portal (PolfOS): **Polfwack Casino** opens the lobby, and from there
-**Plinkko**, **Mines**, **Keno**, **Blackjack**, **Bayou Big Wheel** and **Dice**. Players are the portal's viewers, so the casino uses their Discord
+**Hilo**, **Plinkko**, **Mines**, **Keno**, **Blackjack**, **Bayou Big Wheel** and **Dice**. Players are the portal's viewers, so the casino uses their Discord
 name and picture. Screens: `docs/casino-screens/`. Design references: `docs/casino-previews/`.
 
 ## Pieces
@@ -20,6 +20,10 @@ name and picture. Screens: `docs/casino-screens/`. Design references: `docs/casi
 | `src/casino/mines-game.ts` | Mines rounds on the casino's books: start, reveal, cash out, auto-bet, stale rounds, settings. See [Mines](#mines). |
 | `src/portal/mines-routes.ts` | `/api/casino/mines/*` for players, `/api/admin/casino/mines/*` for the Control Panel. |
 | `src/portal/public/mines.js`, `mines.css`, `admin-mines.js` | The Mines window, its check in the Provably Fair window, and the Control Panel's Mines section. |
+| `src/casino/hilo.ts` | Hilo maths: the guesses on offer, multipliers, the called-shot table and the cards from the seeds. Pure, so the verifier runs it too. |
+| `src/casino/hilo-game.ts` | Hilo rounds on the casino's books: start, guess, skip, cash out, called shots, stale rounds, settings. See [Hilo](#hilo). |
+| `src/portal/hilo-routes.ts` | `/api/casino/hilo/*` for players, `/api/admin/casino/hilo/*` for the Control Panel. |
+| `src/portal/public/hilo.js`, `hilo.css`, `hilo-admin.js` | The Hilo window (both themes), its check in the Provably Fair window, and the Control Panel's Hilo section. |
 | `src/portal/public/keno.js`, `keno.css`, `keno-admin.js` | The Keno window, its look (both themes), and its Control Panel section. |
 | `src/casino/blackjack.ts` | Blackjack rules: cards from the seeds, dealing, actions, settling. Pure, so the verifier repeats it. |
 | `src/casino/blackjack-game.ts` | Blackjack rounds on the casino's books: start, actions, stale rounds, settings. See [Blackjack](#blackjack). |
@@ -236,6 +240,98 @@ Dice's takings for 24 hours, 7 days, the current season and all time.
 Dice settles through the same code as every bet (`Casino.settleBet`): one transaction, the same
 ledger lines, 10 bets a second at most, never below zero, VIP and full-card bonuses on the profit as
 their own line, and no play between seasons.
+
+## Hilo
+
+A card is face up. Guess whether the next card is higher or lower; every right guess raises the
+multiplier, a wrong one loses the bet. **Skip** turns the next card for free. **Cash out** after
+any right guess. Aces are low, Kings high, and suits don't count. Up and Down arrows guess, S skips,
+C or Enter cashes out.
+
+**The guesses.** On 2 to Queen: "Higher or Same" and "Lower or Same". On an Ace: "Higher" and
+"Same". On a King: "Lower" and "Same". So no guess wins on all 13 ranks, and every right guess pays
+more than the last. Each button shows its chance and the multiplier a right guess brings.
+
+**Maths.** A guess that wins on w of the 13 ranks has a fair price of 13/w. After right guesses on
+w1, w2, ... the multiplier is 13/w1 × 13/w2 × ... × (1 − edge), worked out in whole numbers and
+rounded down to a basis point. The edge is taken **once per round**, not once per guess (one
+casino-wide edge), so cashing out at any point returns 1 − edge or a little under, never more. At
+1 %: Higher on an Ace (12 ranks) pays 1.07×; Same on an Ace pays 12.87×.
+
+**Call your shot.** Before the round the player can call a mark: a number of right guesses in a row
+(2 to 20 by default). It costs an extra 25 % of the bet (admin setting), staked on the mark. Until
+the mark is hit the player **can't skip or cash out**. Hitting it pays the stake × the shot table
+at once, as its own ledger line, and that bonus is theirs whatever happens next; the round then
+plays on as normal. Missing it in any way (a wrong guess, or the round settled as stale, by an admin
+or at a season end) loses the bet and the stake. A round settled before any card was played returns
+the bet; the stake is still lost (otherwise a player could wait out a bad first card).
+
+The shot table is worked out from **the best possible play**. Right guesses aren't independent:
+winning "Higher" from a 2 tends to leave a high card face up. So `shotOdds(mark)` counts, exactly
+and over the 13 ranks, the ways to make `mark` right guesses in a row when every guess is the one
+that keeps the most ways open. The table pays (1 − edge) ÷ that chance, rounded down, so no way of
+playing gets back more than 1 − edge (tests check this exactly, and against brute force for short
+calls). Skips are off until the mark is hit so the player can't wait for an easy card. At 1 %:
+
+| Call | Pays (× stake) | Chance with perfect play |
+|---|---|---|
+| 2 | 1.70× | 58.1 % |
+| 3 | 2.28× | 43.5 % |
+| 5 | 4.07× | 24.3 % |
+| 10 | 17.36× | 5.70 % |
+| 15 | 74.07× | 1.34 % |
+| 20 | 316.03× | 0.31 % |
+
+**Provably fair.** Each round uses one nonce of the player's seeds. Card i is floor(f × 52) for the
+i-th float of HMAC-SHA256(serverSeed, `clientSeed:nonce:round`); rank = card mod 13 (0 = Ace),
+suit = card ÷ 13. Card 0 is face up at the start, and each guess or skip turns the next. The seed
+can't be changed while a round is open. The Provably Fair window's "Verify a Hilo round" box
+redoes the cards in the browser, replays the guesses and compares cards and multiplier with the
+casino's. Bet History's Verify fills it in.
+
+**Server authority.** The round lives in the `hilo_rounds` table (casino migration 11): bet, seed
+and nonce, the edge and caps locked at the start, the called shot (mark, stake, table multiplier,
+bonus paid and when), and the guesses and skips so far. One open round per player (a unique index);
+it comes back on reload. Only cards already turned are ever sent. When it ends it is one bet (game
+`hilo`): amount = bet + side stake, payout = main payout + shot bonus, so takings and the books
+include both. VIP and full-card bonuses are paid on the round's profit, as for Mines.
+
+**Stale rounds.** After the stale timeout (60 minutes) with no click, a round is settled: cashed
+out at the multiplier reached, or the bet returned if no card was played. A called shot not yet hit
+is lost, with the bet. The same rule applies when an admin closes a round and when a season ends.
+
+### Hilo settings (Control Panel, Casino tab, Hilo)
+
+| Setting | Default | Notes |
+|---|---|---|
+| Game open | on | Closed: no new rounds; open ones can still be finished. |
+| Min bet / max bet | off / off | |
+| Max payout per round | off | Called-shot bonus included. Reaching it cashes the round out. The casino-wide cap also applies; the lower one wins. Locked per round. |
+| Max multiplier on the main bet | off | Reaching it cashes the round out (once any called shot is decided). Locked per round. |
+| Most skips in one round | no limit | |
+| Stale round timeout | 60 minutes | 0 = never. |
+| Clicks per player per second | 8 | |
+| Calling a shot | allowed | |
+| Side stake | 25 % of the bet | 1-100 %. Locked per round. |
+| Shortest / longest call | 2 / 20 | 1-50. |
+
+Each change is a `settings.hilo.<key>` event (before and after) and a "hilo setting" line in the
+admin history. The section shows the shot table at today's edge, takings (bet plus side stake),
+called-shot results (called, hit, staked, bonuses paid, real edge), how rounds ended, and the open
+rounds with a Close button.
+
+### Hilo events
+
+Same table and log line as the rest (`component: "casino"`). Types: `hilo.start`, `hilo.guess`,
+`hilo.skip`, `hilo.shot` (the mark hit and its bonus paid), `hilo.cashout`, `hilo.bust`,
+`hilo.autocashout` (`outcome` is `capped`, `stale` or `admin`; `reason` is `stale`, `admin` or
+`season-end`), `hilo.void`, `bet.bonus`, `bet.rejected` (`game: "hilo"`, `action` = start / guess /
+skip / cashout / seed-rotate, `reason`), `bet.error`, and `settings.hilo.<key>`. Round events carry
+`roundId`, `requestId`, `ip`, `amount`, `seedId`, `serverHash`, `clientSeed`, `nonce`, `houseEdgeBp`,
+the caps, the called shot (`shotMark`, `shotStake`, `shotBp`), and balances before and after. Guess
+and skip events add the cards (`from`, `to`, with names), `ways`, `chance`, `win`, `multiplierBp`
+and `payout`; the end events add every card, the actions, `mainPayout`, `shotPaid`, `shotMissed`,
+`staked`, `net` and `durationMs`.
 
 ## Rules admins can change (Control Panel)
 

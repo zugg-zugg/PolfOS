@@ -11,6 +11,7 @@ import { BlackjackGame } from "../casino/blackjack-game.ts";
 import { BackshotGame } from "../casino/backshot-game.ts";
 import { BackshotStats } from "../casino/backshot-stats.ts";
 import { MinesGame } from "../casino/mines-game.ts";
+import { HiloGame } from "../casino/hilo-game.ts";
 import { securityFromEnv } from "../web/security.ts";
 import { Discord } from "./discord.ts";
 import { Bustin, mediamtxApi } from "../bustin/bustin.ts";
@@ -101,6 +102,9 @@ setInterval(() => {
 // Mines settles rounds left alone past the Control Panel's stale timeout.
 const mines = new MinesGame({ store: casinoStore, casino, log });
 mines.startSweeper();
+// Hilo settles rounds left alone past its stale timeout.
+const hilo = new HiloGame({ store: casinoStore, casino, log });
+hilo.startSweeper();
 // Blackjack plays out rounds left alone past its stale timeout.
 const blackjack = new BlackjackGame({ store: casinoStore, casino, log });
 blackjack.startSweeper();
@@ -137,6 +141,7 @@ const server = createPortalServer({
   logDir: c.logDir || undefined,
   casino,
   mines,
+  hilo,
   blackjack,
   bustin: { bustin, money, chat, emotes, rtmpUrl: c.rtmpUrl },
   backshot: { game: backshot, stats: backshotStats, streams: backshotStreams },
