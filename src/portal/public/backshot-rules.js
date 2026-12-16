@@ -78,6 +78,14 @@ export function rulesPanel({ shotClockSeconds, forfeitSeconds, prizeSplits = nul
       h("li", {}, "VIP and punch card bonuses don't apply to Backshot Billiards."),
     ),
 
+    h("h3", {}, "Rating and stats"),
+    h("ul", {},
+      h("li", {}, "Everyone starts with a rating of 1200. Win a match and you take rating points from your opponent. Beat a stronger player and you take more."),
+      h("li", {}, "Your stats count match wins, losses and draws, every early 8 you sink, tournament wins and losses, and the chips you've won in tournament prizes."),
+      h("li", {}, "A draw is a match that ends with no winner, such as both players leaving or an admin calling it off."),
+      h("li", {}, "Your rating and stats stay with you for good. A season reset doesn't touch them. They're just for bragging rights."),
+    ),
+
     h("h3", {}, "Leaving the table"),
     h("p", {}, `If you're away from the table for ${span(forfeitSeconds)}, you forfeit the match.`),
 

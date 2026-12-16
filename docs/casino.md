@@ -508,3 +508,17 @@ and `respins`), `bet.bonus`, `bet.rejected` (reasons `disabled`, `symbol`, `amou
 `maxBet`, `funds`, `season`, `rate`) and `bet.error`. Daily free spins use `freespin.settled`
 (`game: "bayou-free"`, `prizes`, `landed`, `bonusBp`, `payout`, `balanceAfter`, the seeds and nonce),
 `freespin.rejected` (`season`, `player`, `notReady`) and `freespin.error`.
+
+## Backshot Billiards (being built)
+
+Player-vs-player 8-ball. The house takes nothing and VIP and punch card bonuses don't apply.
+
+- **Physics** (`src/casino/backshot-physics.ts`): only the server runs it. A player sends aim, power and
+  tip offset; the server returns the end positions, the events and 30 fps frames for browsers to animate.
+  The rack comes from fair floats, so it can be checked.
+- **Rules** (`src/casino/backshot-rules.ts`): one rack of 8-ball. The text players see is in
+  `src/portal/public/backshot-rules.js`, used by the table's Rules button and the tournament bracket page.
+- **Rating and stats** (`src/casino/backshot-stats.ts`, migration 9): Elo ratings (start 1200, K 32) and
+  lifetime stats: match wins, losses and draws, early 8s, tournament wins and losses, and tournament
+  prize chips. They are bragging rights only. **No season reset touches them.** A match or tournament is
+  recorded once by its id, so a retry is safe. A draw is a match with no winner.

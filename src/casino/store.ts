@@ -293,6 +293,44 @@ CREATE TABLE bustin_subs (
 );
 CREATE INDEX bustin_subs_user ON bustin_subs (user_id, at);
 `,
+  // 9: Backshot Billiards ratings and stats. Bragging rights only: no season
+  // reset touches these tables, so they stay with a player for good.
+  `
+CREATE TABLE backshot_stats (
+  user_id TEXT PRIMARY KEY,
+  rating INTEGER NOT NULL,
+  wins INTEGER NOT NULL DEFAULT 0,
+  losses INTEGER NOT NULL DEFAULT 0,
+  draws INTEGER NOT NULL DEFAULT 0,
+  early_eights INTEGER NOT NULL DEFAULT 0,
+  tourney_wins INTEGER NOT NULL DEFAULT 0,
+  tourney_losses INTEGER NOT NULL DEFAULT 0,
+  tourney_prizes INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX backshot_stats_rating ON backshot_stats (rating DESC);
+CREATE TABLE backshot_results (
+  match_id TEXT PRIMARY KEY,
+  player_a TEXT NOT NULL,
+  player_b TEXT NOT NULL,
+  winner TEXT,
+  rating_a INTEGER NOT NULL,
+  rating_b INTEGER NOT NULL,
+  change_a INTEGER NOT NULL,
+  tournament_id TEXT,
+  at INTEGER NOT NULL
+);
+CREATE INDEX backshot_results_a ON backshot_results (player_a, at);
+CREATE INDEX backshot_results_b ON backshot_results (player_b, at);
+CREATE TABLE backshot_tournament_results (
+  tournament_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  won INTEGER NOT NULL,
+  prize INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (tournament_id, user_id)
+);
+`,
 ];
 
 export interface Player {
