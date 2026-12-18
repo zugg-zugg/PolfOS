@@ -114,6 +114,7 @@ const Bodies = {
   away: z.object({ message: z.string().max(AWAY_MAX * 2).nullable() }),
   invisible: z.object({ invisible: z.boolean() }),
   lobby: z.object({ body: z.string().max(MESSAGE_MAX * 2) }),
+  channel: z.object({ name: z.string().max(200).nullable() }),
   report: z.object({
     reason: z.enum(REPORT_REASONS),
     detail: z.string().max(REPORT_DETAIL_MAX * 2).optional(),
@@ -122,6 +123,11 @@ const Bodies = {
 const CONVERSATION_PAGE = 50;
 const LOBBY_PAGE = 50;
 const REPORT_WINDOW_MS = 3600_000;
+/**
+ * Anyone may change the channel, and it changes for everyone, so one change a
+ * minute stops two people flipping it back and forth.
+ */
+export const CHANNEL_COOLDOWN_MS = 60_000;
 /** Checks this often for a new video, to announce it in the lobby. */
 const ANNOUNCE_MS = 2_000;
 /** Returned by a handler that has taken over the response, such as an event stream. */
@@ -170,6 +176,8 @@ export function createPortalServer(deps: PortalDeps): Server {
   };
 
   const help = helpText();
+  /** When anyone last changed the channel. In memory: a restart only clears the cooldown. */
+  let channelChangedAt = -Infinity;
   const messenger = new Messenger({ store, viewers, log, now });
 
   function nowPlaying(viewer: Viewer) {
@@ -254,6 +262,32 @@ export function createPortalServer(deps: PortalDeps): Server {
       store.flag(p.path, "user", full, viewer.userId);
       if (store.advance(p.playId, "reported")) messenger.lobbyNotice(`${viewer.name} reported ${title(p.path)} (${reason}), so it was skipped.`);
       return { skipped: true, limit };
+    },
+
+    // ---- channels: each playlist is a channel, and the whole library is one more ----
+
+    "GET /api/channels": () => ({
+      active: store.player().playlist,
+      channels: store.playlistInfo().filter((p) => p.size > 0).map((p) => ({ name: p.name, size: p.size })),
+    }),
+
+    "POST /api/channel": async ({ req, viewer }) => {
+      const { name } = parse(Bodies.channel, await readJson(req));
+      const t = now();
+      const wait = channelChangedAt + CHANNEL_COOLDOWN_MS - t;
+      if (wait > 0) throw new HttpError(429, `The channel just changed. Try again in ${Math.ceil(wait / 1000)} seconds.`);
+      const found = name === null ? null : store.playlistInfo().find((p) => p.name.toLowerCase() === name.trim().toLowerCase());
+      if (found === undefined || (found !== null && found.size === 0)) throw new HttpError(404, "No channel by that name.");
+      const playlist = found?.name ?? null;
+      if (playlist === store.player().playlist) throw new HttpError(409, "You're already on that channel.");
+      store.loadPlaylist(playlist);
+      channelChangedAt = t;
+      // Switch now, not when this video ends. The new channel's first video comes on next.
+      const p = store.player();
+      if (p.path !== null) store.advance(p.playId, "replaced");
+      log.info({ source: "portal", user: viewer.userId, name: viewer.name, playlist }, "portal: channel change");
+      messenger.lobbyNotice(`${viewer.name} changed the channel to ${playlist ?? "Shuffle (the whole library)"}.`);
+      return { active: playlist };
     },
 
     // ---- the lobby chat room ----

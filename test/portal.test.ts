@@ -20,7 +20,7 @@ import { BackshotStats } from "../src/casino/backshot-stats.ts";
 import { BackshotTournaments } from "../src/casino/backshot-tournament.ts";
 import { BackshotStreams } from "../src/portal/backshot-routes.ts";
 import { Discord } from "../src/portal/discord.ts";
-import { createPortalServer, STREAM_TOKEN_TTL_S } from "../src/portal/server.ts";
+import { CHANNEL_COOLDOWN_MS, createPortalServer, STREAM_TOKEN_TTL_S } from "../src/portal/server.ts";
 import { Bustin, type RelayPath } from "../src/bustin/bustin.ts";
 import { BustinChat } from "../src/bustin/chat.ts";
 import { BustinEmotes } from "../src/bustin/emotes.ts";
@@ -581,6 +581,39 @@ test("the lobby keeps history and reaches everyone live", async (t) => {
   assert.equal(got!.data.body, "hello room");
   assert.deepEqual((await call("/api/lobby", { cookie: b })).json.map((m: any) => m.body), ["hello room"]);
   assert.equal((await call("/api/lobby/say", { cookie: a, method: "POST", body: { body: "  " } })).status, 400);
+});
+
+test("anyone can change the channel, once a minute, and it switches right away", async (t) => {
+  const { call, login, store, clock } = await start(t);
+  store.createPlaylist("Cartoons", ["Toons/Duck.mkv", "Toons/Cat.mkv"]);
+  store.createPlaylist("Movies", ["Movies/Alien.mkv"]);
+  store.createPlaylist("Empty", []);
+  store.enqueue("Shows/Pilot.mkv", "u");
+  store.advance(store.player().playId);
+  const a = await login(user("400000000000000004"));
+
+  const list = (await call("/api/channels", { cookie: a })).json;
+  assert.equal(list.active, null);
+  assert.deepEqual(list.channels.map((c: any) => c.name), ["Cartoons", "Movies"], "empty playlists aren't channels");
+
+  assert.equal((await call("/api/channel", { cookie: a, method: "POST", body: { name: "Empty" } })).status, 404);
+  assert.equal((await call("/api/channel", { cookie: a, method: "POST", body: { name: "Nope" } })).status, 404);
+  assert.deepEqual((await call("/api/channel", { cookie: a, method: "POST", body: { name: "cartoons" } })).json, { active: "Cartoons" });
+  assert.equal(store.player().playlist, "Cartoons");
+  assert.equal(store.player().path, "Toons/Duck.mkv", "the new channel starts now, not after this video");
+  assert.equal((await call("/api/now", { cookie: a })).json.playlist, "Cartoons");
+
+  const b = await login(user("500000000000000005"));
+  const soon = await call("/api/channel", { cookie: b, method: "POST", body: { name: "Movies" } });
+  assert.equal(soon.status, 429);
+  assert.match(soon.json.error, /Try again in 60 seconds/);
+  clock.now += CHANNEL_COOLDOWN_MS;
+  assert.equal((await call("/api/channel", { cookie: b, method: "POST", body: { name: "Movies" } })).status, 200);
+  assert.equal(store.player().path, "Movies/Alien.mkv");
+  clock.now += CHANNEL_COOLDOWN_MS;
+  assert.equal((await call("/api/channel", { cookie: b, method: "POST", body: { name: "Movies" } })).status, 409, "already on it");
+  assert.deepEqual((await call("/api/channel", { cookie: b, method: "POST", body: { name: null } })).json, { active: null });
+  assert.equal((await call("/api/lobby", { cookie: a })).json.at(-1).body, "User 500000000000000005 changed the channel to Shuffle (the whole library).");
 });
 
 test("reports skip and flag the video, up to the hourly limit, and wait for the bot", async (t) => {
