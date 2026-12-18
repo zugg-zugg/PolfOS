@@ -1,5 +1,6 @@
 // The PolfwackTV app: the stream, what's playing, what's next, the vote to skip,
-// reporting a broken video, and the lobby chat room everyone watching shares.
+// reporting a broken video, the lobby chat room everyone watching shares, and the
+// Channels menu. Each playlist is a channel; changing it changes it for everyone.
 // The video comes from the relay, which needs a token from /api/stream on every request.
 
 import { api, clock, duration, fill, h } from "./lib.js";
@@ -29,6 +30,18 @@ export function createTv({ logo, onSignedOut }) {
   const volume = h("input", { type: "range", min: 0, max: 1, step: 0.05, value: localStorage.getItem("pwtv.volume") ?? 0.8, "aria-label": "Volume" });
   const mute = h("button", { class: "btn", type: "button" }, "Mute");
 
+  // ---- channels: a menu of playlists, plus the whole library on shuffle ----
+  const kicker = h("div", { class: "marquee-kicker" }, "Now showing");
+  const channelList = h("ul", { class: "channel-list", role: "menu" });
+  const channelMessage = h("div", { class: "channel-message", role: "status" });
+  const channelMenu = h("div", { class: "channel-menu", hidden: true },
+    h("div", { class: "channel-menu-title" }, "Channels"), channelList, channelMessage);
+  const channelButton = h("button", { class: "btn", type: "button", "aria-haspopup": "menu", "aria-expanded": "false", onclick: toggleChannels }, "Channels \u25BE");
+
+  // ---- the side panel can be hidden, so the picture fills the window ----
+  const panelBadge = h("span", { class: "tab-badge", hidden: true });
+  const panelButton = h("button", { class: "btn", type: "button", onclick: () => setTheater(!theater, true) });
+
   const nowTitle = h("div", { class: "now-title" }, "…");
   const bar = h("div");
   const progress = h("div", { class: "progress", role: "progressbar", "aria-label": "Progress of this video" }, bar);
@@ -57,17 +70,19 @@ export function createTv({ logo, onSignedOut }) {
       h("div", { class: "marquee" },
         h("div", { class: "bulbs top" }),
         logo(),
-        h("div", { class: "marquee-text" }, h("div", { class: "marquee-kicker" }, "Now showing"), marqueeTitle),
+        h("div", { class: "marquee-text" }, kicker, marqueeTitle),
         h("div", { class: "bulbs bottom" }),
       ),
       screen,
       h("div", { class: "controls" },
         live,
+        h("span", { class: "channel-picker" }, channelButton, channelMenu),
         h("span", { class: "spacer" }),
         mute,
         volume,
         h("button", { class: "btn", type: "button", onclick: () => restart(true) }, "Reload"),
         h("button", { class: "btn", type: "button", onclick: fullscreen }, "Full screen"),
+        panelButton,
       ),
     ),
     h("aside", { class: "tv-side" },
@@ -205,6 +220,7 @@ export function createTv({ logo, onSignedOut }) {
     if (!now) return;
     const t = now.title ?? "Nothing is playing";
     marqueeTitle.textContent = t;
+    kicker.textContent = `Now showing on ${channelName(now.playlist)}`;
     nowTitle.textContent = t;
     live.className = `live-dot${now.online ? "" : " off"}`;
     live.textContent = now.online ? "LIVE" : "OFFLINE";
@@ -240,6 +256,76 @@ export function createTv({ logo, onSignedOut }) {
       sound.error();
     }
     void poll();
+  }
+
+  // ---- channels ----
+
+  const channelName = (playlist) => playlist ?? "Shuffle";
+
+  async function toggleChannels() {
+    sound.click();
+    if (!channelMenu.hidden) return closeChannels();
+    channelMenu.hidden = false;
+    channelButton.setAttribute("aria-expanded", "true");
+    channelMessage.textContent = "";
+    fill(channelList, h("li", { class: "muted" }, "Loading…"));
+    try {
+      const { active, channels } = await api("/api/channels");
+      const all = [{ name: null, size: null }, ...channels];
+      fill(channelList, all.map((c, i) => h("li", { role: "none" },
+        h("button", {
+          type: "button",
+          role: "menuitemradio",
+          "aria-checked": String(c.name === active),
+          class: c.name === active ? "on" : "",
+          onclick: () => changeChannel(c.name),
+        },
+        h("span", { class: "channel-number" }, String(i + 1).padStart(2, "0")),
+        h("span", { class: "channel-name" }, channelName(c.name)),
+        h("span", { class: "muted" }, c.size === null ? "whole library" : `${c.size} videos`)))));
+    } catch (error) {
+      if (error.status === 401) return onSignedOut();
+      fill(channelList, h("li", { class: "muted" }, error.message));
+    }
+  }
+
+  function closeChannels() {
+    channelMenu.hidden = true;
+    channelButton.setAttribute("aria-expanded", "false");
+  }
+
+  async function changeChannel(name) {
+    sound.click();
+    try {
+      await api("/api/channel", { name });
+      closeChannels();
+      sound.notify();
+      void poll();
+    } catch (error) {
+      if (error.status === 401) return onSignedOut();
+      channelMessage.textContent = error.message;
+      sound.error();
+    }
+  }
+
+  const onOutside = (e) => {
+    if (!channelMenu.hidden && !e.target.closest?.(".channel-picker")) closeChannels();
+  };
+  document.addEventListener("pointerdown", onOutside);
+
+  // ---- hiding the side panel ----
+
+  let theater = false;
+
+  function setTheater(on, manual) {
+    if (manual) sound.click();
+    theater = on;
+    el.classList.toggle("theater", on);
+    localStorage.setItem("pwtv.theater", on ? "on" : "off");
+    fill(panelButton, on ? "Show panel" : "Hide panel", panelBadge);
+    panelButton.setAttribute("aria-pressed", String(on));
+    if (!on && tab === "lobby") clearUnseen();
+    updateBadges();
   }
 
   // ---- reporting a problem ----
@@ -296,11 +382,24 @@ export function createTv({ logo, onSignedOut }) {
     el.querySelector(".tv-pane.info").hidden = name !== "info";
     el.querySelector(".tv-pane.lobby").hidden = name !== "lobby";
     if (name === "lobby") {
-      unseen = 0;
-      lobbyBadge.hidden = true;
+      clearUnseen();
       lobbyList.scrollTop = lobbyList.scrollHeight;
       lobbyInput.focus();
     }
+  }
+
+  function clearUnseen() {
+    unseen = 0;
+    updateBadges();
+  }
+
+  /** The lobby tab's count, and the same count on Show panel while the panel is hidden. */
+  function updateBadges() {
+    const text = unseen > 99 ? "99+" : String(unseen);
+    lobbyBadge.hidden = unseen === 0;
+    lobbyBadge.textContent = text;
+    panelBadge.hidden = unseen === 0 || !theater;
+    panelBadge.textContent = text;
   }
 
   function addLobby(m, quiet) {
@@ -314,10 +413,9 @@ export function createTv({ logo, onSignedOut }) {
           h("span", { class: "lobby-time" }, time), " ", h("b", {}, `${m.name}:`), " ", m.body));
     while (lobbyList.children.length > LOBBY_SHOWN) lobbyList.firstElementChild.remove();
     if (atBottom || m.userId === myId) lobbyList.scrollTop = lobbyList.scrollHeight;
-    if (quiet || tab === "lobby" || m.userId === myId) return;
+    if (quiet || (tab === "lobby" && !theater) || m.userId === myId) return;
     unseen++;
-    lobbyBadge.hidden = false;
-    lobbyBadge.textContent = unseen > 99 ? "99+" : String(unseen);
+    updateBadges();
   }
 
   async function say() {
@@ -336,6 +434,8 @@ export function createTv({ logo, onSignedOut }) {
       lobbyInput.focus();
     }
   }
+
+  setTheater(localStorage.getItem("pwtv.theater") === "on", false);
 
   const onLobby = (e) => addLobby(e.detail, false);
   window.addEventListener("pwtv:lobby", onLobby);
@@ -376,6 +476,7 @@ export function createTv({ logo, onSignedOut }) {
       closed = true;
       window.removeEventListener("pwtv:volume", fromMixer);
       window.removeEventListener("pwtv:lobby", onLobby);
+      document.removeEventListener("pointerdown", onOutside);
       timers.forEach(clearInterval);
       clearTimeout(renewTimer);
       clearTimeout(retryTimer);
