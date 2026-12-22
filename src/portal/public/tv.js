@@ -13,6 +13,8 @@ const RENEW_BEFORE_MS = 30_000;
 const RETRY_MS = 5_000;
 const LOBBY_MAX = 1000;
 const LOBBY_SHOWN = 200;
+/** Two presses of Enter this close together count as a double press. */
+const DOUBLE_ENTER_MS = 500;
 /** Must match the portal's list. */
 const REPORT_REASONS = ["Won't play", "Wrong video", "Audio out of sync", "Inappropriate", "Other"];
 
@@ -28,7 +30,7 @@ export function createTv({ logo, onSignedOut }) {
   const marqueeTitle = h("div", { class: "marquee-title" }, "PolfwackTV");
   const live = h("span", { class: "live-dot off" }, "OFFLINE");
   const volume = h("input", { type: "range", min: 0, max: 1, step: 0.05, value: localStorage.getItem("pwtv.volume") ?? 0.8, "aria-label": "Volume" });
-  const mute = h("button", { class: "btn", type: "button" }, "Mute");
+  const mute = h("button", { class: "btn", type: "button", title: "Mute (M)" }, "Mute");
 
   // ---- channels: a menu of playlists, plus the whole library on shuffle ----
   const kicker = h("div", { class: "marquee-kicker" }, "Now showing");
@@ -81,7 +83,7 @@ export function createTv({ logo, onSignedOut }) {
         mute,
         volume,
         h("button", { class: "btn", type: "button", onclick: () => restart(true) }, "Reload"),
-        h("button", { class: "btn", type: "button", onclick: fullscreen }, "Full screen"),
+        h("button", { class: "btn", type: "button", title: "Full screen (press Enter twice; Esc to leave)", onclick: fullscreen }, "Full screen"),
         panelButton,
       ),
     ),
@@ -181,11 +183,13 @@ export function createTv({ logo, onSignedOut }) {
 
   function updateMute() {
     mute.textContent = video.muted ? "Unmute" : "Mute";
+    mute.title = `${mute.textContent} (M)`;
   }
-  mute.addEventListener("click", () => {
+  function toggleMute() {
     video.muted = !video.muted;
     updateMute();
-  });
+  }
+  mute.addEventListener("click", toggleMute);
   // The taskbar mixer: its TV slider and master volume, and mute.
   const fromMixer = () => {
     volume.value = String(sound.level("tv"));
@@ -200,11 +204,48 @@ export function createTv({ logo, onSignedOut }) {
   });
 
   function fullscreen() {
-    const target = screen;
     if (document.fullscreenElement) void document.exitFullscreen();
-    else if (target.requestFullscreen) void target.requestFullscreen();
+    else enterFullscreen();
+  }
+  function enterFullscreen() {
+    if (document.fullscreenElement) return;
+    if (screen.requestFullscreen) void screen.requestFullscreen().catch(() => {});
     else video.webkitEnterFullscreen?.();
   }
+
+  // ---- keyboard: M mutes and unmutes, Enter twice goes full screen, Esc leaves ----
+
+  let lastEnter = 0;
+  /** Only while the TV is the window in front, or is full screen. */
+  function tvInFront() {
+    if (document.fullscreenElement && el.contains(document.fullscreenElement)) return true;
+    const win = el.closest(".window");
+    return !!win && !win.hidden && !win.classList.contains("inactive");
+  }
+  function onKey(e) {
+    if (e.defaultPrevented || e.repeat || e.ctrlKey || e.altKey || e.metaKey || !tvInFront()) return;
+    const t = e.target;
+    // Typing in the lobby or any other box is never a shortcut.
+    if (t instanceof HTMLElement && (t.isContentEditable || t.closest("textarea, select, input:not([type=range])"))) return;
+    if (e.key === "m" || e.key === "M") {
+      e.preventDefault();
+      toggleMute();
+    } else if (e.key === "Enter") {
+      // Enter on a focused button or link presses it; leave that alone.
+      if (t instanceof HTMLElement && t.closest("button, a, summary")) return;
+      if (e.timeStamp - lastEnter < DOUBLE_ENTER_MS) {
+        lastEnter = 0;
+        e.preventDefault();
+        enterFullscreen();
+      } else {
+        lastEnter = e.timeStamp;
+      }
+    } else if (e.key === "Escape" && document.fullscreenElement) {
+      // Most browsers leave full screen on Esc by themselves; this covers the rest.
+      void document.exitFullscreen();
+    }
+  }
+  document.addEventListener("keydown", onKey);
 
   // ---- what's on ----
 
@@ -479,6 +520,7 @@ export function createTv({ logo, onSignedOut }) {
       window.removeEventListener("pwtv:volume", fromMixer);
       window.removeEventListener("pwtv:lobby", onLobby);
       document.removeEventListener("pointerdown", onOutside);
+      document.removeEventListener("keydown", onKey);
       timers.forEach(clearInterval);
       clearTimeout(renewTimer);
       clearTimeout(retryTimer);
