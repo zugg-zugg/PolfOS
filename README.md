@@ -193,6 +193,7 @@ Everyone logs in again, and settings kept in the browser (theme, snow, sounds, w
 - **Watch time.** The portal counts how long each person has watched, shown in the PolfwackTV window and in About.
 - **Christmas theme** is on by default, and **snow** is off. Viewers toggle both from the tray or the Start menu, and their choice is kept in their browser. To change the default for everyone, see `prefs` near the top of `src/portal/public/app.js`.
 - **Windows** can be moved by their title bar and resized from any edge or corner. Each app reopens at the size it was last given, in that browser.
+- **Keyboard.** While the PolfwackTV window is in front, **M** mutes and unmutes, pressing **Enter** twice goes full screen, and **Esc** leaves it. Keys typed in the lobby chat are never shortcuts.
 - **Phones.** PolfwackTV opens full screen by itself after login.
 - **Help and Commands** in the Start menu lists every bot command, read from the bot itself, so it stays current.
 - **Instant Messenger (PolfIM).** A buddy list of everyone with access to PolfwackTV: who's watching, who's online, and who's offline. Double-click a name to chat. Messages arrive live, wait for people who are offline, and are deleted after 30 days. Anyone can set an away message, which is sent back as an automatic reply, or go **Invisible**: they look offline to everyone else but can still watch and chat. People who lose the watcher role drop off the list. Each person can send up to 20 messages per 20 seconds, of up to 1,000 characters.
