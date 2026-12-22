@@ -33,7 +33,8 @@ hlsAllowOrigins: ["https://os.polfwack.com"]
 hlsTrustedProxies: ["127.0.0.1"]
 hlsAlwaysRemux: true
 hlsVariant: fmp4
-hlsSegmentCount: 7
+# Room for players that stay 5 segments behind live (tv.js), plus spare.
+hlsSegmentCount: 10
 hlsSegmentDuration: 2s
 
 # Only these paths exist. Anything else is refused.

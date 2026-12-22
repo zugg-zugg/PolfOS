@@ -137,7 +137,9 @@ export function createTv({ logo, onSignedOut }) {
     hls = new Hls({
       // Every request to the relay carries the viewer's token.
       xhrSetup: (xhr) => xhr.setRequestHeader("Authorization", `Bearer ${stream.token}`),
-      liveSyncDurationCount: 3,
+      // Stay 5 segments (10 seconds) behind live, so a short slowdown on the
+      // viewer's connection is covered by the buffer instead of freezing the picture.
+      liveSyncDurationCount: 5,
       enableWorker: true,
     });
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
