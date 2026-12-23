@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { commercialsFolder, commercialsOn, inCommercials } from "../core/commercials.ts";
 import type { Library } from "../core/library.ts";
 import type { Log } from "../core/log.ts";
 import type { PlayerState, Store } from "../core/store.ts";
@@ -10,6 +11,8 @@ const SAVE_EVERY_S = 5;
 /** Playing this long proves the system works, so earlier failures were the files' fault. */
 const HEALTHY_AFTER_S = 10;
 const REFILL_SIZE = 50;
+/** The commercials folder is read again when older than this, or when the folder setting changes. */
+const COMMERCIALS_RESCAN_MS = 5 * 60_000;
 
 export interface PlayerDeps {
   store: Store;
@@ -28,6 +31,8 @@ export interface PlayerDeps {
 export class Player {
   readonly #d: Required<PlayerDeps>;
   #failed: string[] = [];
+  /** The commercials folder last scanned, and when. */
+  #adsScanned = { folder: "", at: -Infinity };
 
   constructor(deps: PlayerDeps) {
     this.#d = { pollMs: 500, retryMs: 30_000, ...deps };
@@ -46,6 +51,7 @@ export class Player {
       await this.#playFile(now, now.path, stop);
     } else {
       await this.#refill(now);
+      await this.#scanCommercials();
       store.advance(now.playId);
       if (store.player().path === null) {
         this.#d.log.warn("nothing to play: is the media folder mounted?");
@@ -63,8 +69,10 @@ export class Player {
       const file = library.absolute(path);
       const { duration, audio } = await this.#d.probe(file);
       store.saveProgress(playId, position, duration);
-      log.info({ path, position }, "playing");
+      log.info({ path, position, commercial: now.commercial }, "playing");
       if (store.queue().length === 0) await this.#refill(now);
+      // Ready before this one ends, when the store picks the next break.
+      await this.#scanCommercials();
 
       const changed = () => {
         const p = store.player();
@@ -126,6 +134,26 @@ export class Player {
     }
   }
 
+  /** Keeps the store's list of commercials up to date while breaks are on. */
+  async #scanCommercials(): Promise<void> {
+    const { store, library, log } = this.#d;
+    if (!commercialsOn(store)) return;
+    const folder = commercialsFolder(store);
+    const last = this.#adsScanned;
+    if (last.folder === folder && Date.now() - last.at < COMMERCIALS_RESCAN_MS) return;
+    this.#adsScanned = { folder, at: Date.now() };
+    try {
+      const ads = await library.scanFolder(folder);
+      store.setCommercials(ads);
+      if (ads.length === 0) log.warn({ folder }, "commercial breaks are on, but the folder has no videos");
+    } catch (error) {
+      // Breaks are skipped until it can be read. The list is kept if the drive
+      // just blinked, but not if it belongs to a folder no longer chosen.
+      if (last.folder !== folder) store.setCommercials([]);
+      log.warn({ folder, err: error }, "could not read the commercials folder");
+    }
+  }
+
   async #refill({ playlist }: PlayerState): Promise<void> {
     const { store, library, log } = this.#d;
     let scanned: string[];
@@ -141,7 +169,9 @@ export class Player {
     }
     if (playlist !== null && store.refill(store.playlistItems(playlist), playlist) > 0) return;
     const current = store.player().path;
-    const files = scanned.filter((f) => !store.isBlocked(f));
+    // The store leaves commercials out too; dropping them first keeps the pick full.
+    const folder = commercialsFolder(store);
+    const files = scanned.filter((f) => !store.isBlocked(f) && !inCommercials(f, folder));
     const others = files.filter((f) => f !== current);
     const pool = others.length > 0 ? others : files;
     for (let i = pool.length - 1; i > 0; i--) {

@@ -1217,3 +1217,39 @@ test("Backshot tournaments: admins create and start them, players sign up, and i
   );
 });
 
+
+test("commercial breaks: set in the Control Panel, shown to viewers without the ad's name", async (t) => {
+  const ADMIN = "900000000000000009";
+  const media = ["Movies/A.mkv", "Movies/B.mkv", "Commercials/Cola 1987.mp4", "Commercials/Toys.mp4"];
+  const { call, login, store } = await start(t, ADMIN, media);
+  store.enqueue("Movies/A.mkv", "u");
+  store.enqueue("Movies/B.mkv", "u");
+  store.advance(store.player().playId);
+  const viewer = await login(user("400000000000000004"));
+  const admin = await login(user("500000000000000005", [ROLE, ADMIN]));
+  const set = (body: object, cookie = admin) => call("/api/admin/commercials", { cookie, method: "POST", body });
+
+  assert.equal((await set({ on: true }, viewer)).status, 403);
+  assert.deepEqual((await call("/api/admin/overview", { cookie: admin })).json.commercials,
+    { on: false, folder: "Commercials", defaultFolder: "Commercials", count: 0, checked: true });
+  assert.equal((await set({ folder: "../etc" })).status, 400, "stays inside the media folder");
+  assert.equal((await set({ on: true, folder: "Nope" })).status, 400, "a folder that can't be read is reported");
+  const on = await set({ on: true, folder: " \\Commercials\\ " });
+  assert.equal(on.status, 200);
+  assert.deepEqual([on.json.on, on.json.folder, on.json.count], [true, "Commercials", 2]);
+
+  assert.deepEqual((await call("/api/now", { cookie: viewer })).json.upNext, ["Commercial break", "B"]);
+  assert.equal((await call("/api/admin/player", { cookie: admin, method: "POST", body: { action: "skip" } })).status, 200);
+  const now = (await call("/api/now", { cookie: viewer })).json;
+  assert.deepEqual([now.title, now.commercial, now.upNext], ["Commercial break", true, ["B"]]);
+  assert.ok(store.player().path!.startsWith("Commercials/"));
+  await new Promise((r) => setTimeout(r, 2_200)); // past a tick of the lobby announcer (every 2 s)
+  const lobby = (await call("/api/lobby", { cookie: viewer })).json.map((m: any) => m.body);
+  assert.ok(lobby.includes(`User 500000000000000005 skipped A.`));
+  assert.ok(!lobby.some((b: string) => b.includes("Cola") || b.includes("Toys")), "ads aren't named in the lobby");
+
+  const audit = (await call("/api/admin/audit", { cookie: admin })).json;
+  assert.ok(audit.some((r: any) => r.detail.includes("commercialsOn")));
+  assert.equal((await set({ on: false })).json.on, false);
+  assert.deepEqual((await call("/api/now", { cookie: viewer })).json.upNext, ["B"]);
+});

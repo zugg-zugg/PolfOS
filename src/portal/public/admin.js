@@ -233,7 +233,24 @@ export function createAdmin({ onSignedOut }) {
       const ratio = h("input", { type: "number", min: 1, max: 100, step: 1, value: Math.round(s.voteSkipRatio * 100), "aria-label": "Votes needed, percent" });
       const reports = h("input", { type: "number", min: 0, max: 100, step: 1, value: s.reportSkipsPerHour, "aria-label": "Report skips per hour" });
       const save = (payload) => act("/api/admin/settings", payload, "Saved. It applies straight away.");
+      const c = o.commercials;
+      const adsOn = h("input", { type: "checkbox", checked: c.on, "aria-label": "Play commercial breaks" });
+      const adsFolder = h("input", { type: "text", value: c.folder, maxlength: 1000, "aria-label": "Commercials folder", style: "width:220px" });
+      const saveAds = (payload) => act("/api/admin/commercials", payload, (r) =>
+        !r.on ? "Saved. Commercial breaks are off."
+          : !r.checked ? "Saved. The streamer reads the folder when the next show starts."
+          : r.count === 0 ? `Saved, but "${r.folder}" has no videos yet, so breaks are skipped.`
+            : `Saved. ${r.count} commercial${r.count === 1 ? "" : "s"} found. A break follows the show on now.`);
       return h("div", {},
+        h("fieldset", { class: "group" }, h("legend", {}, "Commercial breaks"),
+          h("label", { class: "cp-setting" }, adsOn, " Play one commercial, picked at random, after every show"),
+          h("label", { class: "cp-setting" }, "Folder in the media folder: ", adsFolder),
+          h("div", { class: "muted" },
+            c.on ? `${c.count} commercial${c.count === 1 ? "" : "s"} found. None repeats until all have played.`
+              : `Default folder: ${c.defaultFolder}. Commercials never play as shows.`),
+          h("div", { class: "im-row cp-left" },
+            h("button", { class: "btn primary", type: "button", onclick: () => saveAds({ on: adsOn.checked, folder: adsFolder.value }) }, "Save"),
+            h("button", { class: "btn", type: "button", onclick: () => saveAds({ folder: null }) }, "Use default folder"))),
         h("fieldset", { class: "group" }, h("legend", {}, "Vote to skip"),
           h("label", { class: "cp-setting" }, "Share of the audience who must vote: ", ratio, " %"),
           h("div", { class: "muted" }, `config.json says ${Math.round(s.voteSkipRatioDefault * 100)} %.`),

@@ -1,4 +1,11 @@
 import { z } from "zod";
+import {
+  cleanFolder,
+  commercialsFolder,
+  commercialsOn,
+  DEFAULT_COMMERCIALS_FOLDER,
+  shownTitle,
+} from "../core/commercials.ts";
 import type { Settings } from "../core/config.ts";
 import { inFolder, type Library, title } from "../core/library.ts";
 import { DEFAULT_REPORT_SKIPS, reportSkipsPerHour, voteRatio } from "../core/live-settings.ts";
@@ -40,6 +47,11 @@ const Bodies = {
   settings: z.object({
     voteSkipRatio: z.number().gt(0).max(1).nullable().optional(),
     reportSkipsPerHour: z.int().min(0).max(100).nullable().optional(),
+  }),
+  commercials: z.object({
+    on: z.boolean().optional(),
+    /** null goes back to the default folder. */
+    folder: z.string().max(1000).nullable().optional(),
   }),
 };
 
@@ -91,6 +103,28 @@ export function adminRoutes(d: AdminDeps): Record<string, PortalHandler> {
     if (missing !== undefined) throw new HttpError(400, `Not in the library: ${missing}`);
     return paths;
   };
+  /**
+   * Reads the commercials folder now, so the next break can use it and the
+   * Control Panel can say what it found. The streamer reads it too, so a
+   * portal that can't see the media folder just waits for that.
+   */
+  const scanCommercials = async () => {
+    if (!d.library || !commercialsOn(store)) return;
+    try {
+      store.setCommercials(await d.library.scanFolder(commercialsFolder(store)));
+    } catch (error) {
+      log.warn({ err: error }, "control panel: could not read the commercials folder");
+      throw new HttpError(400, `Saved, but the folder "${commercialsFolder(store)}" can't be read. Check its name.`);
+    }
+  };
+  const commercialSettings = () => ({
+    on: commercialsOn(store),
+    folder: commercialsFolder(store),
+    defaultFolder: DEFAULT_COMMERCIALS_FOLDER,
+    count: store.commercialCount(),
+    /** The portal can read the folder itself; otherwise the count comes from the streamer's last read. */
+    checked: d.library !== undefined,
+  });
   const playlist = (name: string) => {
     const p = store.playlistInfo().find((x) => x.name.toLowerCase() === name.trim().toLowerCase());
     if (!p) throw new HttpError(404, "No playlist by that name.");
@@ -117,6 +151,7 @@ export function adminRoutes(d: AdminDeps): Record<string, PortalHandler> {
           reportSkipsPerHour: reportSkipsPerHour(store),
           reportSkipsPerHourDefault: DEFAULT_REPORT_SKIPS,
         },
+        commercials: commercialSettings(),
         canSearch: d.library !== undefined,
       };
     },
@@ -126,7 +161,7 @@ export function adminRoutes(d: AdminDeps): Record<string, PortalHandler> {
       if (action === "skip") {
         const p = store.player();
         if (p.path === null) throw new HttpError(409, "Nothing is playing.");
-        if (store.advance(p.playId, "skipped")) d.messenger.lobbyNotice(`${viewer.name} skipped ${title(p.path)}.`);
+        if (store.advance(p.playId, "skipped")) d.messenger.lobbyNotice(`${viewer.name} skipped ${shownTitle({ ...p, path: p.path })}.`);
       } else store.setPaused(action === "pause");
       did(viewer, action);
       return { ok: true };
@@ -296,6 +331,27 @@ export function adminRoutes(d: AdminDeps): Record<string, PortalHandler> {
     },
 
     "GET /api/admin/audit": () => store.adminLog(200),
+
+    "POST /api/admin/commercials": async ({ req, viewer }) => {
+      const input = await body(Bodies.commercials, req);
+      if (input.folder !== undefined) {
+        const folder = input.folder === null ? null : cleanFolder(input.folder);
+        if (input.folder !== null && folder === null) {
+          throw new HttpError(400, "Give a folder inside the media folder, such as Commercials.");
+        }
+        const before = commercialsFolder(store);
+        store.setLiveSetting("commercialsFolder", folder);
+        // The old folder's commercials must not play while the new one is read.
+        if (commercialsFolder(store) !== before) store.setCommercials([]);
+        did(viewer, "setting", { key: "commercialsFolder", value: folder });
+      }
+      if (input.on !== undefined) {
+        store.setLiveSetting("commercialsOn", input.on);
+        did(viewer, "setting", { key: "commercialsOn", value: input.on });
+      }
+      await scanCommercials();
+      return commercialSettings();
+    },
 
     "POST /api/admin/settings": async ({ req, viewer }) => {
       const input = await body(Bodies.settings, req);

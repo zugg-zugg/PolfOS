@@ -283,3 +283,79 @@ test("a playlist that follows a folder keeps up with it", () => {
   s.savePlaylist("Mine");
   assert.equal(s.playlistInfo().find((p) => p.name === "Mine")!.folder, null, "saving over it makes a fixed list");
 });
+
+// ---- commercial breaks ----
+
+/** A store with breaks on and these commercials found. */
+function withAds(ads: string[], ...queue: string[]): Store {
+  const s = memoryStore(...queue);
+  s.setLiveSetting("commercialsOn", true);
+  s.setCommercials(ads);
+  return s;
+}
+const now = (s: Store) => [s.player().path, s.player().commercial];
+
+test("commercial breaks: one after every show that ends, however it ended", () => {
+  const s = withAds(["Ads/1.mp4"], "a", "b", "c", "d", "e");
+  play(s);
+  assert.deepEqual(now(s), ["a", false], "no break before the first show");
+  for (const [how, next] of [["finished", "b"], ["skipped", "c"], ["vote", "d"], ["reported", "e"]] as const) {
+    s.advance(s.player().playId, how);
+    assert.deepEqual(now(s), ["Ads/1.mp4", true], `a break after "${how}"`);
+    s.advance(s.player().playId, "finished");
+    assert.deepEqual(now(s), [next, false], "never two breaks in a row");
+  }
+  assert.equal(s.queue().length, 0, "breaks don't use up the queue");
+});
+
+test("no break after a channel change, play now, a failed file, or with breaks off", () => {
+  const s = withAds(["Ads/1.mp4"], "a", "b", "c", "d");
+  play(s);
+  s.playNow("x", "user");
+  assert.deepEqual(now(s), ["x", false], "play now is immediate");
+  s.advance(s.player().playId, "failed");
+  assert.deepEqual(now(s), ["b", false], "a broken file isn't followed by a break");
+  s.setLiveSetting("commercialsOn", false);
+  s.advance(s.player().playId, "finished");
+  assert.deepEqual(now(s), ["c", false], "off");
+  s.setLiveSetting("commercialsOn", true);
+  s.setCommercials([]);
+  s.advance(s.player().playId, "finished");
+  assert.deepEqual(now(s), ["d", false], "no commercials found: straight on");
+});
+
+test("commercials don't repeat until all have played, and skip blocked ones", () => {
+  const ads = ["Ads/1.mp4", "Ads/2.mp4", "Ads/3.mp4"];
+  const s = withAds(ads, ...Array.from({ length: 40 }, (_, i) => `show${i}`));
+  play(s);
+  const played: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    s.advance(s.player().playId, "finished");
+    played.push(s.player().path!);
+    s.advance(s.player().playId, "finished");
+  }
+  for (let round = 0; round < 4; round++) {
+    assert.deepEqual([...played.slice(round * 3, round * 3 + 3)].sort(), ads, `round ${round} plays each once`);
+  }
+  played.forEach((ad, i) => i > 0 && assert.notEqual(ad, played[i - 1], "never the same one twice running"));
+
+  s.flag("Ads/2.mp4", "playback", "corrupt", null);
+  for (let i = 0; i < 6; i++) {
+    s.advance(s.player().playId, "finished");
+    assert.notEqual(s.player().path, "Ads/2.mp4");
+    s.advance(s.player().playId, "finished");
+  }
+});
+
+test("a new scan keeps the round's progress, and commercials aren't counted as plays", () => {
+  const s = withAds(["Ads/1.mp4", "Ads/2.mp4"], "a", "b", "c");
+  play(s);
+  s.advance(s.player().playId, "finished");
+  const first = s.player().path;
+  s.setCommercials(["Ads/1.mp4", "Ads/2.mp4", "Ads/3.mp4"]);
+  assert.equal(s.commercialCount(), 3);
+  s.advance(s.player().playId, "finished");
+  s.advance(s.player().playId, "finished");
+  assert.notEqual(s.player().path, first, "the one already played waits for the next round");
+  assert.deepEqual(s.topPlayed(0, 10).map((r) => r.path).sort(), ["a", "b"]);
+});
