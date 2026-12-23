@@ -6,6 +6,7 @@ import { createLog } from "../core/log.ts";
 import { Store } from "../core/store.ts";
 import { connectDelay } from "./failures.ts";
 import { probe } from "./ffmpeg.ts";
+import { ChannelLogos } from "./logo.ts";
 import { Player } from "./player.ts";
 import { RelayOutput } from "./relay-output.ts";
 
@@ -78,8 +79,10 @@ setTimeout(() => store.setCrashes(0), STABLE_MS).unref();
 
 let reported = 0;
 let lastStatus = "";
+const logos = new ChannelLogos({ store, log, probe });
 const player = new Player({
   store,
+  logo: (channel) => logos.forChannel(channel),
   library: new Library(mediaDir(), () => store.libraryRoots()),
   output,
   log,

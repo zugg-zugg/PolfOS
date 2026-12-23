@@ -2,7 +2,10 @@
  * The seam for replacing the streaming technology. player.ts decides what plays
  * and handles failures; an Output only knows how to show it to viewers.
  */
-export type Source = { kind: "slate" } | { kind: "file"; file: string; offset: number; audio: boolean };
+export type Source =
+  | { kind: "slate" }
+  /** `logo`: a PNG drawn in the bottom-right corner, the channel's logo. */
+  | { kind: "file"; file: string; offset: number; audio: boolean; logo?: string };
 
 export interface Output {
   /**

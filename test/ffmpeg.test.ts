@@ -101,3 +101,32 @@ test("real FFmpeg: videos, silence and the slate join into one unbroken stream",
     }
   }
 });
+
+test("real FFmpeg: the channel logo is drawn bottom right, with or without sound", { skip, timeout: 120_000 }, async (t) => {
+  const dir = tempDir(t);
+  const make = (name: string, ...args: string[]) => {
+    const file = join(dir, name);
+    execFileSync("ffmpeg", ["-v", "error", ...args, file]);
+    return file;
+  };
+  const black = ["-f", "lavfi", "-i", "color=black:s=640x360:r=25:d=2,format=yuv420p"];
+  const withSound = make("black.mkv", ...black, "-f", "lavfi", "-i", "sine=d=2");
+  const silent = make("black-silent.mp4", ...black);
+  // A solid red 400 x 100 logo: at 180p it becomes 72 x 18, 8 px from the corner.
+  const logo = make("logo.png", "-f", "lavfi", "-i", "color=red:s=400x100,format=rgba", "-frames:v", "1");
+  await probe(logo); // the streamer checks each logo this way before first use
+
+  for (const [file, audio] of [[withSound, true], [silent, false]] as const) {
+    const recorded = join(dir, `logo-${audio}.ts`);
+    const output = new RelayOutput(settings, log, { destination: recorded });
+    await output.start();
+    await output.play({ kind: "file", file, offset: 0, audio, logo }, new AbortController().signal);
+    await output.stop();
+    const frame = execFileSync("ffmpeg", ["-v", "error", "-ss", "1", "-i", recorded, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
+    const pixel = (x: number, y: number) => [...frame.subarray((y * 320 + x) * 3, (y * 320 + x) * 3 + 3)];
+    const [r, g, b] = pixel(276, 163);
+    assert.ok(r! > 150 && g! < 80 && b! < 80, `logo corner is red at 80 %, got ${[r, g, b]} (sound: ${audio})`);
+    assert.ok(pixel(40, 40).every((c) => c < 40), `the rest stays black, got ${pixel(40, 40)}`);
+    assert.ok(pixel(276, 120).every((c) => c < 40), "nothing above the logo");
+  }
+});

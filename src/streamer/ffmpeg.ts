@@ -55,15 +55,18 @@ export const KEYFRAME_S = 2;
 export function encoderArgs(source: Source, { video, audioBitrateKbps }: Settings): string[] {
   const { width: w, height: h, fps, bitrateKbps } = video;
   const silence = ["-re", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"];
+  // Input 0 is the picture. Sound is the file's own, or silence as input 1.
+  // Capital V skips embedded cover art.
   let input: string[];
+  let pictureIn: string;
+  let soundIn: string;
   if (source.kind === "slate") {
     input = ["-re", "-f", "lavfi", "-i", `color=black:s=${w}x${h}:r=${fps}`, ...silence];
-    input.push("-map", "0:v", "-map", "1:a");
+    [pictureIn, soundIn] = ["0:v", "1:a"];
   } else {
     input = ["-re", "-ss", source.offset.toFixed(3), "-i", `file:${source.file}`];
-    // Capital V skips embedded cover art. Files without sound get silence.
-    if (source.audio) input.push("-map", "0:V:0", "-map", "0:a:0");
-    else input.push(...silence, "-map", "0:V:0", "-map", "1:a");
+    if (!source.audio) input.push(...silence);
+    [pictureIn, soundIn] = ["0:V:0", source.audio ? "0:a:0" : "1:a"];
   }
   const filter = [
     `scale=${w}:${h}:force_original_aspect_ratio=decrease:force_divisible_by=2`,
@@ -72,11 +75,20 @@ export function encoderArgs(source: Source, { video, audioBitrateKbps }: Setting
     `fps=${fps}`,
     "format=yuv420p",
   ].join(",");
+  let picture = ["-map", pictureIn, "-vf", filter];
+  if (source.kind === "file" && source.logo !== undefined) {
+    // The logo is the last input. One picture is enough: overlay keeps
+    // showing its last frame until the video ends.
+    const n = source.audio ? 1 : 2;
+    input.push("-i", `file:${source.logo}`);
+    picture = ["-filter_complex", `[${pictureIn}]${filter}[base];${logoFilter(w, h, n)}`, "-map", "[v]"];
+  }
   const gop = String(fps * KEYFRAME_S);
   return [
     ["-hide_banner", "-nostdin", "-loglevel", "error", "-progress", "pipe:3", "-stats_period", "1"],
     input,
-    ["-vf", filter, "-c:v", "libx264", "-preset", video.x264Preset, "-bf", "0"],
+    [...picture, "-map", soundIn],
+    ["-c:v", "libx264", "-preset", video.x264Preset, "-bf", "0"],
     ["-g", gop, "-keyint_min", gop, "-sc_threshold", "0"],
     ["-b:v", `${bitrateKbps}k`, "-maxrate", `${Math.round(bitrateKbps * 1.3)}k`],
     ["-bufsize", `${bitrateKbps}k`],
@@ -88,6 +100,22 @@ export function encoderArgs(source: Source, { video, audioBitrateKbps }: Setting
     ["-f", "mpegts", "-pes_payload_size", "0", "pipe:1"],
   ].flat();
 }
+
+/**
+ * Draws input `n`, the channel's logo, in the bottom-right corner over [base]:
+ * a tenth of the picture's height (72 px at 720p), no wider than a third of
+ * it, at 80 % opacity, like a TV channel's corner logo.
+ */
+function logoFilter(w: number, h: number, n: number): string {
+  const height = even(h / 10);
+  const margin = even(h / 24);
+  return [
+    `[${n}:v]scale=${even(w / 3)}:${height}:force_original_aspect_ratio=decrease,format=rgba,colorchannelmixer=aa=0.8[logo]`,
+    `[base][logo]overlay=W-w-${margin}:H-h-${margin}:format=auto,format=yuv420p[v]`,
+  ].join(";");
+}
+
+const even = (n: number) => Math.max(2, 2 * Math.round(n / 2));
 
 /**
  * Reads the joined MPEG-TS from stdin and sends it to `destination` without
