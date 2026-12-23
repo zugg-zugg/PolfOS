@@ -5,6 +5,7 @@ import { createServer as createHttpsServer } from "node:https";
 import { extname, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { ACCESS, definitions } from "../bot/commands.ts";
+import { COMMERCIAL_TITLE, commercialsOn, shownTitle } from "../core/commercials.ts";
 import type { Settings } from "../core/config.ts";
 import { reportSkipsPerHour, voteRatio } from "../core/live-settings.ts";
 import { relayToken, type SigningKey, STREAM_PATH } from "../core/jwt.ts";
@@ -188,16 +189,24 @@ export function createPortalServer(deps: PortalDeps): Server {
     const votes = store.votes();
     const count = tally(votes, watching, voteRatio(store, deps.settings));
     return {
-      title: p.path === null ? null : title(p.path),
+      title: p.path === null ? null : shownTitle({ ...p, path: p.path }),
+      commercial: p.commercial,
       position: p.position,
       duration: p.duration,
       paused: p.paused,
       playlist: p.playlist,
-      upNext: store.queue().slice(0, UP_NEXT).map((q) => title(q.path)),
+      upNext: upNext(p),
       online: t - streamer.seenAt < STREAMER_ONLINE_MS,
       viewers: watching.length,
       votes: { votes: count.votes, needed: count.needed, mine: votes.some((v) => v.id === viewer.userId) },
     };
+  }
+
+  /** What's queued, with the break that comes first when this is a show. */
+  function upNext(p: ReturnType<Store["player"]>): string[] {
+    const shows = store.queue().slice(0, UP_NEXT).map((q) => title(q.path));
+    const breakNext = p.path !== null && !p.commercial && commercialsOn(store) && store.commercialCount() > 0;
+    return breakNext ? [COMMERCIAL_TITLE, ...shows].slice(0, UP_NEXT) : shows;
   }
 
   type Handler = PortalHandler;
@@ -241,7 +250,7 @@ export function createPortalServer(deps: PortalDeps): Server {
       const result = tally(votes, audience(store, t), voteRatio(store, deps.settings));
       log.info({ source: "portal", user: viewer.userId, name: viewer.name, ...result }, "portal: vote to skip");
       if (result.passed && store.advance(p.playId, "vote")) {
-        messenger.lobbyNotice(`Vote passed: skipped ${title(p.path)}.`);
+        messenger.lobbyNotice(`Vote passed: skipped ${shownTitle({ ...p, path: p.path })}.`);
       }
       return result;
     },
@@ -260,7 +269,7 @@ export function createPortalServer(deps: PortalDeps): Server {
       log.info({ source: "portal", user: viewer.userId, name: viewer.name, path: p.path, reason: full, skipped: skips }, "portal: report");
       if (!skips) return { skipped: false, limit };
       store.flag(p.path, "user", full, viewer.userId);
-      if (store.advance(p.playId, "reported")) messenger.lobbyNotice(`${viewer.name} reported ${title(p.path)} (${reason}), so it was skipped.`);
+      if (store.advance(p.playId, "reported")) messenger.lobbyNotice(`${viewer.name} reported ${shownTitle({ ...p, path: p.path })} (${reason}), so it was skipped.`);
       return { skipped: true, limit };
     },
 
@@ -467,7 +476,8 @@ export function createPortalServer(deps: PortalDeps): Server {
     const p = store.player();
     if (p.playId === announced) return;
     announced = p.playId;
-    if (p.path !== null) messenger.lobbyNotice(`Now playing: ${title(p.path)}`);
+    // Commercials aren't announced: the room would fill with ad names.
+    if (p.path !== null && !p.commercial) messenger.lobbyNotice(`Now playing: ${title(p.path)}`);
   }, ANNOUNCE_MS);
   announcer.unref();
   server.on("close", () => {

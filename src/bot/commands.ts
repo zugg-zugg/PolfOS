@@ -8,6 +8,7 @@ import {
   SlashCommandBuilder,
   type SlashCommandStringOption,
 } from "discord.js";
+import { COMMERCIAL_TITLE } from "../core/commercials.ts";
 import type { Settings } from "../core/config.ts";
 import { fileId, type Library, title } from "../core/library.ts";
 import type { Log } from "../core/log.ts";
@@ -300,8 +301,9 @@ function current(store: Store): PlayerState & { path: string } {
 
 function skip(store: Store, { playId }: PlayerState, how: EndReason = "skipped"): string {
   store.advance(playId, how);
-  const next = store.player().path;
-  return next ? `Next: ${show(next)}` : "Skipped.";
+  const next = store.player();
+  if (next.path === null) return "Skipped.";
+  return `Next: ${next.commercial ? `**${COMMERCIAL_TITLE}**` : show(next.path)}`;
 }
 
 function pick(library: Library, input: string): string {
@@ -321,9 +323,9 @@ const blocked = (path: string) =>
   new UserError(`${show(path)} is flagged as broken. The owner can clear it with /flagged clear.`);
 
 function nowPlaying(store: Store): string {
-  const { path, position, duration, paused } = store.player();
+  const { path, position, duration, paused, commercial } = store.player();
   const { seenAt, status } = store.streamer();
-  const lines = [path ? show(path) : "Nothing is playing."];
+  const lines = [path ? (commercial ? `**${COMMERCIAL_TITLE}**` : show(path)) : "Nothing is playing."];
   if (path) lines.push(clock(position) + (duration ? ` of ${clock(duration)}` : ""));
   if (paused) lines.push("Paused");
   if (Date.now() - seenAt > 30_000) lines.push("The streamer is offline and will resume from here.");

@@ -277,7 +277,7 @@ export function createTv({ logo, onSignedOut }) {
     }
     status.textContent = !now.online
       ? "The projector is off. It picks up where it left off."
-      : now.paused ? "Intermission (paused)" : now.playlist ? `Playlist: ${now.playlist}` : "Shuffling the whole library";
+      : now.paused ? "Intermission (paused)" : now.commercial ? "We'll be right back after these messages." : now.playlist ? `Playlist: ${now.playlist}` : "Shuffling the whole library";
     fill(showtimes, now.upNext.length === 0
       ? h("li", {}, h("span", {}, ""), h("span", { class: "muted" }, "Picked at random when this ends"))
       : now.upNext.map((title, i) => h("li", {}, h("span", {}, i === 0 ? "Next" : `+${i}`), h("span", {}, title))));

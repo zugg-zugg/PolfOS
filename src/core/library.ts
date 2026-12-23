@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { basename, extname, join, relative, sep } from "node:path";
+import { basename, extname, join, relative, resolve, sep } from "node:path";
 
 const VIDEO = new Set(
   ".mkv .mp4 .m4v .avi .mov .wmv .webm .flv .mpg .mpeg .ts .m2ts .ogv .3gp".split(" "),
@@ -62,10 +63,7 @@ export class Library {
         unreadable.push(dir);
         continue;
       }
-      for (const e of entries) {
-        if (e.isDirectory() || e.name.startsWith(".") || !VIDEO.has(extname(e.name).toLowerCase())) continue;
-        found.add(relative(this.root, join(e.parentPath, e.name)).split(sep).join("/"));
-      }
+      for (const path of this.#videos(entries)) found.add(path);
     }
     if (roots.length > 0 && unreadable.length === roots.length) {
       throw new Error(`none of the library folders can be read: ${unreadable.join(", ")}`);
@@ -73,6 +71,24 @@ export class Library {
     this.unreadable = unreadable;
     this.files = [...found].sort(byName);
     return this.files;
+  }
+
+  /**
+   * The videos in one folder of the media folder, whether or not it is one of
+   * the chosen library folders. Used for commercials, which are kept apart
+   * from the shows. Throws if the folder can't be read or is outside the media folder.
+   */
+  async scanFolder(folder: string): Promise<string[]> {
+    const dir = resolve(this.root, folder);
+    if (!dir.startsWith(resolve(this.root) + sep)) throw new Error(`not inside the media folder: ${folder}`);
+    const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+    return this.#videos(entries).sort(byName);
+  }
+
+  #videos(entries: Dirent[]): string[] {
+    return entries
+      .filter((e) => !e.isDirectory() && !e.name.startsWith(".") && VIDEO.has(extname(e.name).toLowerCase()))
+      .map((e) => relative(this.root, join(e.parentPath, e.name)).split(sep).join("/"));
   }
 
   /** Files whose path contains every word of the text. */

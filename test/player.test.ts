@@ -92,6 +92,25 @@ test("repeats the loaded playlist in order", async (t) => {
   assert.deepEqual(shown.slice(0, 4), ["a.mkv", "b.mkv", "a.mkv", "b.mkv"]);
 });
 
+test("commercial breaks: one between shows, read from their folder, never played as a show", async (t) => {
+  const store = memoryStore();
+  store.setLiveSetting("commercialsOn", true);
+  store.createPlaylist("p", ["a.mkv", "Commercials/ad1.mp4", "b.mkv"]);
+  store.loadPlaylist("p");
+  const { shown } = setup(t, {
+    "a.mkv": "ends",
+    "b.mkv": "ends",
+    "Commercials/ad1.mp4": "ends",
+    "Commercials/ad2.mp4": "ends",
+  }, store);
+  await eventually(() => shown.length >= 8, "two rounds of the playlist");
+  const ad = (name: string) => name.startsWith("ad");
+  assert.ok(!ad(shown[0]!), "starts with a show");
+  shown.slice(0, 8).forEach((name, i) => assert.equal(ad(name), i % 2 === 1, `${i}: shows and breaks take turns`));
+  assert.deepEqual(shown.filter((n) => !ad(n)).slice(0, 4), ["a.mkv", "b.mkv", "a.mkv", "b.mkv"], "the ad in the playlist is left out");
+  assert.ok(store.queue().every((q) => !q.path.startsWith("Commercials/")), "never queued as a show");
+});
+
 test("pause shows the slate, and resume continues from the same place", async (t) => {
   const { store, shown, offsets } = setup(t, { "a.mkv": "hangs" }, memoryStore("a.mkv"));
   await eventually(() => shown.includes("a.mkv"), "starts");
