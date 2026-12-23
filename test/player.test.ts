@@ -111,6 +111,15 @@ test("commercial breaks: one between shows, read from their folder, never played
   assert.ok(store.queue().every((q) => !q.path.startsWith("Commercials/")), "never queued as a show");
 });
 
+test("measures the lengths of what's coming up, for the TV Guide", async (t) => {
+  const store = memoryStore("a.mkv", "b.mkv", "c.mkv");
+  const { shown } = setup(t, { "a.mkv": "hangs", "b.mkv": "ends", "c.mkv": "ends" }, store);
+  await eventually(() => shown.includes("a.mkv"), "starts");
+  await eventually(() => store.durations(["a.mkv", "b.mkv", "c.mkv"]).size === 3, "queued files measured");
+  assert.deepEqual(shown, ["a.mkv"], "while the first one is still playing");
+  assert.equal(store.durations(["b.mkv"]).get("b.mkv"), 100);
+});
+
 test("pause shows the slate, and resume continues from the same place", async (t) => {
   const { store, shown, offsets } = setup(t, { "a.mkv": "hangs" }, memoryStore("a.mkv"));
   await eventually(() => shown.includes("a.mkv"), "starts");
