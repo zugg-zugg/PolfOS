@@ -265,6 +265,10 @@ ALTER TABLE player ADD COLUMN commercial INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE history ADD COLUMN commercial INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE commercials (path TEXT PRIMARY KEY, played INTEGER NOT NULL DEFAULT 0);
 `,
+  // 9: each file's length, measured by the streamer, for the TV Guide's times
+  `
+CREATE TABLE durations (path TEXT PRIMARY KEY, seconds REAL NOT NULL, measured_at INTEGER NOT NULL);
+`,
 ];
 
 export interface Vote {
@@ -933,6 +937,40 @@ export class Store {
       "SELECT seen_at AS seenAt, viewers, listeners FROM bot",
     )[0]!;
     return { ...row, listeners: JSON.parse(row.listeners) as string[] };
+  }
+
+  // ---- file lengths, for the TV Guide ----
+
+  saveDuration(path: string, seconds: number, at = Date.now()): void {
+    this.#run(
+      `INSERT INTO durations VALUES (?, ?, ?)
+       ON CONFLICT (path) DO UPDATE SET seconds = excluded.seconds, measured_at = excluded.measured_at`,
+      path,
+      seconds,
+      at,
+    );
+  }
+
+  /** Known lengths in seconds, for those of these files that have been measured. */
+  durations(paths: readonly string[]): Map<string, number> {
+    const known = new Map<string, number>();
+    const get = this.#db.prepare<[string], { seconds: number }>("SELECT seconds FROM durations WHERE path = ?");
+    for (const path of new Set(paths)) {
+      const row = get.get(path);
+      if (row) known.set(path, row.seconds);
+    }
+    return known;
+  }
+
+  /** The average length of the commercials that have been measured, or null if none have. */
+  averageCommercialSeconds(): number | null {
+    return this.#all<{ avg: number | null }>(
+      "SELECT avg(d.seconds) AS avg FROM commercials c JOIN durations d ON d.path = c.path",
+    )[0]!.avg;
+  }
+
+  commercialPaths(): string[] {
+    return this.#all<{ path: string }>("SELECT path FROM commercials ORDER BY path").map((r) => r.path);
   }
 
   // ---- history and metrics ----

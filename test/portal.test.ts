@@ -275,7 +275,7 @@ test("people without the role, or outside the server, can't log in", async (t) =
 
 test("every API route needs a session, and changes need the fetch header", async (t) => {
   const { call, login } = await start(t);
-  for (const path of ["/api/me", "/api/stream", "/api/now", "/api/help"]) {
+  for (const path of ["/api/me", "/api/stream", "/api/now", "/api/guide", "/api/help"]) {
     assert.equal((await call(path)).status, 401, path);
   }
   assert.equal((await call("/api/vote-skip", { method: "POST" })).status, 401);
@@ -1252,4 +1252,20 @@ test("commercial breaks: set in the Control Panel, shown to viewers without the 
   assert.ok(audit.some((r: any) => r.detail.includes("commercialsOn")));
   assert.equal((await set({ on: false })).json.on, false);
   assert.deepEqual((await call("/api/now", { cookie: viewer })).json.upNext, ["B"]);
+});
+
+test("the TV Guide lists what's on and when, from the files' measured lengths", async (t) => {
+  const { call, login, store, clock } = await start(t);
+  store.enqueue("TV/A.mkv", "u");
+  store.enqueue("TV/B.mkv", "u");
+  store.enqueue("TV/C.mkv", "u");
+  store.advance(store.player().playId);
+  store.saveProgress(store.player().playId, 300, 1200);
+  store.saveDuration("TV/B.mkv", 1800);
+  const cookie = await login(user("400000000000000004"));
+  const g = (await call("/api/guide", { cookie })).json;
+  assert.equal(g.now, clock.now);
+  assert.deepEqual(g.entries.map((e: any) => [e.title, e.now, e.start === null ? null : (e.start - clock.now) / 60_000]),
+    [["A", true, -5], ["B", false, 15], ["C", false, 45]]);
+  assert.equal(g.entries[2].end, null, "C hasn't been measured yet");
 });

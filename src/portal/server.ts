@@ -17,6 +17,7 @@ import { type Client, clientOf, hostAllowed, NO_SECURITY, type Security } from "
 import type { Discord } from "./discord.ts";
 import type { Casino } from "../casino/casino.ts";
 import { adminRoutes } from "./admin.ts";
+import { buildGuide, DEFAULT_BREAK_SECONDS } from "./guide.ts";
 import { casinoRoutes } from "./casino-routes.ts";
 import type { BlackjackGame } from "../casino/blackjack-game.ts";
 import type { MinesGame } from "../casino/mines-game.ts";
@@ -72,6 +73,9 @@ export const STREAM_TOKEN_TTL_S = 3600;
 const STATE_COOKIE = "pwtv_state";
 const STATE_MAX_AGE_S = 600;
 const UP_NEXT = 5;
+/** The TV Guide looks this far ahead. */
+const GUIDE_HOURS = 3;
+const GUIDE_MAX = 40;
 const STREAMER_ONLINE_MS = 30_000;
 const LOGINS_PER_WINDOW = 30;
 const LOGIN_WINDOW_MS = 10 * 60_000;
@@ -229,6 +233,28 @@ export function createPortalServer(deps: PortalDeps): Server {
     }),
 
     "GET /api/now": ({ viewer }) => nowPlaying(viewer),
+
+    "GET /api/guide": () => {
+      const t = now();
+      const p = store.player();
+      const queue = store.queue().slice(0, GUIDE_MAX).map((q) => q.path);
+      return {
+        channel: p.playlist,
+        paused: p.paused,
+        online: t - store.streamer().seenAt < STREAMER_ONLINE_MS,
+        now: t,
+        entries: buildGuide({
+          player: p,
+          queue,
+          durations: store.durations(p.path === null ? queue : [p.path, ...queue]),
+          breaks: commercialsOn(store) && store.commercialCount() > 0,
+          breakSeconds: store.averageCommercialSeconds() ?? DEFAULT_BREAK_SECONDS,
+          now: t,
+          horizonMs: GUIDE_HOURS * 3600_000,
+          maxEntries: GUIDE_MAX,
+        }),
+      };
+    },
 
     "GET /api/help": () => help,
 

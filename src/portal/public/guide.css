@@ -1,0 +1,101 @@
+/* The TV Guide window: a 90s cable guide channel. Navy grid, yellow times,
+   white titles, a scrolling ticker. body.xmas makes it red and green. */
+
+.guide {
+  --g-bg: #06125a;
+  --g-row-1: #0b2a8f;
+  --g-row-2: #0a2277;
+  --g-edge: #4d7cff;
+  --g-time: #ffd83d;
+  --g-now: #b3122e;
+  --g-break: #071a5c;
+  --g-head-1: #1d3fc9;
+  --g-head-2: #0a1d7a;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--g-bg);
+  color: #fff;
+  font: 13px var(--font);
+}
+body.xmas .guide {
+  --g-bg: #2a0608;
+  --g-row-1: #0f5a25;
+  --g-row-2: #0b4a1e;
+  --g-edge: #e8c35a;
+  --g-time: #ffe6a0;
+  --g-now: #b3122e;
+  --g-break: #082e14;
+  --g-head-1: #a3121f;
+  --g-head-2: #5c0a10;
+}
+
+.guide-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: linear-gradient(180deg, var(--g-head-1), var(--g-head-2));
+  border-bottom: 3px double var(--g-edge);
+}
+.guide-brand { font: bold 16px var(--title-font); letter-spacing: 1px; text-shadow: 2px 2px 0 #000; white-space: nowrap; }
+.guide-brand b { color: var(--g-time); }
+.guide-channel { flex: 1; min-width: 0; font: bold 13px var(--title-font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.guide-clock {
+  font: bold 18px "Courier New", monospace;
+  color: #ff4040;
+  background: #000;
+  padding: 2px 8px;
+  border: 2px inset #444;
+  text-shadow: 0 0 6px #ff2020;
+  white-space: nowrap;
+}
+
+.guide-notice { padding: 6px 12px; background: #fff3b0; color: #000; font-weight: bold; border-bottom: 1px solid var(--g-edge); }
+
+.guide-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.guide-list { list-style: none; margin: 0; padding: 0; }
+.guide-row {
+  display: grid;
+  grid-template-columns: 82px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  background: var(--g-row-1);
+  border-bottom: 1px solid var(--g-edge);
+}
+.guide-row:nth-child(even) { background: var(--g-row-2); }
+.guide-time { font: bold 14px var(--title-font); color: var(--g-time); text-shadow: 1px 1px 0 #000; white-space: nowrap; }
+.guide-title { font: bold 14px var(--title-font); text-shadow: 1px 1px 0 #000; overflow-wrap: anywhere; }
+.guide-title small { font: normal 11px var(--font); opacity: 0.85; }
+.guide-length { font-size: 11px; opacity: 0.85; white-space: nowrap; }
+
+.guide-row.break,
+.guide-row.break:nth-child(even) { background: var(--g-break); padding-top: 3px; padding-bottom: 3px; }
+.guide-row.break .guide-time,
+.guide-row.break .guide-title { font-size: 11px; font-weight: normal; font-style: italic; color: #c9d4ff; }
+body.xmas .guide-row.break .guide-time,
+body.xmas .guide-row.break .guide-title { color: #d8efd8; }
+
+.guide-row.now,
+.guide-row.now:nth-child(even) { background: var(--g-now); }
+.guide-row.now .guide-time { color: #fff; letter-spacing: 1px; }
+.guide-progress { grid-column: 1 / -1; height: 5px; background: rgb(0 0 0 / 0.45); border: 1px solid rgb(255 255 255 / 0.4); }
+.guide-progress div { height: 100%; width: 0; background: var(--g-time); }
+
+.guide-empty { padding: 20px 12px; text-align: center; color: #c9d4ff; }
+
+.guide-ticker {
+  overflow: hidden;
+  white-space: nowrap;
+  padding: 5px 0;
+  background: #000;
+  color: var(--g-time);
+  font: bold 12px var(--title-font);
+  border-top: 3px double var(--g-edge);
+}
+.guide-ticker span { display: inline-block; padding-left: 12px; }
+@media (prefers-reduced-motion: no-preference) {
+  .guide-ticker span { padding-left: 100%; animation: guide-ticker 18s linear infinite; }
+}
+@keyframes guide-ticker { to { transform: translateX(-100%); } }

@@ -13,6 +13,8 @@ const HEALTHY_AFTER_S = 10;
 const REFILL_SIZE = 50;
 /** The commercials folder is read again when older than this, or when the folder setting changes. */
 const COMMERCIALS_RESCAN_MS = 5 * 60_000;
+/** How far down the queue the TV Guide wants lengths for: well over 3 hours of shows. */
+const MEASURE_AHEAD = 40;
 
 export interface PlayerDeps {
   store: Store;
@@ -33,6 +35,8 @@ export class Player {
   #failed: string[] = [];
   /** The commercials folder last scanned, and when. */
   #adsScanned = { folder: "", at: -Infinity };
+  /** A background run measuring queued files is under way. */
+  #measuring = false;
 
   constructor(deps: PlayerDeps) {
     this.#d = { pollMs: 500, retryMs: 30_000, ...deps };
@@ -40,6 +44,32 @@ export class Player {
 
   async run(stop: AbortSignal): Promise<void> {
     while (!stop.aborted) await this.#step(stop);
+  }
+
+  /**
+   * Measures the lengths of what's coming up, and of the commercials, for the
+   * TV Guide. Runs beside playback, one file at a time, so it never delays it.
+   * A file that can't be read is left for playback to flag.
+   */
+  #measureAhead(stop: AbortSignal): void {
+    if (this.#measuring) return;
+    const { store, library, probe } = this.#d;
+    const wanted = [...store.queue().slice(0, MEASURE_AHEAD).map((q) => q.path), ...store.commercialPaths()];
+    const known = store.durations(wanted);
+    const missing = [...new Set(wanted)].filter((p) => !known.has(p));
+    if (missing.length === 0) return;
+    this.#measuring = true;
+    void (async () => {
+      for (const path of missing) {
+        if (stop.aborted) break;
+        try {
+          const { duration } = await probe(library.absolute(path));
+          if (duration !== null) store.saveDuration(path, duration);
+        } catch {
+          // flagged by playback if it really can't play
+        }
+      }
+    })().finally(() => (this.#measuring = false));
   }
 
   async #step(stop: AbortSignal): Promise<void> {
@@ -69,10 +99,12 @@ export class Player {
       const file = library.absolute(path);
       const { duration, audio } = await this.#d.probe(file);
       store.saveProgress(playId, position, duration);
+      if (duration !== null) store.saveDuration(path, duration);
       log.info({ path, position, commercial: now.commercial }, "playing");
       if (store.queue().length === 0) await this.#refill(now);
       // Ready before this one ends, when the store picks the next break.
       await this.#scanCommercials();
+      this.#measureAhead(stop);
 
       const changed = () => {
         const p = store.player();
