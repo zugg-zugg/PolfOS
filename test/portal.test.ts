@@ -26,7 +26,7 @@ import { BustinChat } from "../src/bustin/chat.ts";
 import { BustinEmotes } from "../src/bustin/emotes.ts";
 import { BustinMoney } from "../src/bustin/money.ts";
 import { RECHECK_MS, Viewers } from "../src/portal/viewers.ts";
-import { log, tempDir } from "./helpers.ts";
+import { log, makePng, tempDir } from "./helpers.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { Library } from "../src/core/library.ts";
@@ -1268,4 +1268,36 @@ test("the TV Guide lists what's on and when, from the files' measured lengths", 
   assert.deepEqual(g.entries.map((e: any) => [e.title, e.now, e.start === null ? null : (e.start - clock.now) / 60_000]),
     [["A", true, -5], ["B", false, 15], ["C", false, 45]]);
   assert.equal(g.entries[2].end, null, "C hasn't been measured yet");
+});
+
+test("channel logos: admins upload, preview and remove them; bad files are refused", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, store } = await start(t, ADMIN);
+  store.createPlaylist("Movements Midnight Classics", []);
+  const viewer = await login(user("400000000000000004"));
+  const admin = await login(user("500000000000000005", [ROLE, ADMIN]));
+  const send = (name: string | null, png: Buffer, cookie = admin) =>
+    call("/api/admin/logo", { cookie, method: "POST", body: { name, png: png.toString("base64") } });
+  const logo = makePng(2048, 512);
+
+  assert.equal((await send("Movements Midnight Classics", logo, viewer)).status, 403);
+  assert.equal((await send("Nope", logo)).status, 404);
+  assert.match((await send(null, Buffer.from("not a png"))).json.error, /isn't a PNG/);
+  assert.match((await send(null, makePng(200, 100))).json.error, /at least 300 px wide or 150 px tall/);
+
+  const saved = await send("movements midnight classics", logo);
+  assert.equal(saved.status, 200);
+  assert.deepEqual([saved.json.width, saved.json.height, saved.json.transparent], [2048, 512, true]);
+  assert.ok(store.channelLogo("Movements Midnight Classics")!.png.equals(logo));
+  const list = (await call("/api/admin/playlists", { cookie: admin })).json;
+  assert.deepEqual([list.libraryLogo, list.playlists[0].logo], [false, true]);
+
+  const preview = (await call(`/api/admin/logo?name=${encodeURIComponent("Movements Midnight Classics")}`, { cookie: admin })).json;
+  assert.equal(preview.src, `data:image/png;base64,${logo.toString("base64")}`);
+  assert.equal((await call("/api/admin/logo", { cookie: admin })).status, 404, "the whole library has none yet");
+
+  assert.equal((await call("/api/admin/logo/remove", { cookie: admin, method: "POST", body: { name: "Movements Midnight Classics" } })).status, 200);
+  assert.equal(store.channelLogo("Movements Midnight Classics"), undefined);
+  const audit = (await call("/api/admin/audit", { cookie: admin })).json.map((r: any) => r.action);
+  assert.deepEqual(audit.slice(0, 2), ["logo removed", "logo"]);
 });

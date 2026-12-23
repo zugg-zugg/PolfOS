@@ -269,6 +269,10 @@ CREATE TABLE commercials (path TEXT PRIMARY KEY, played INTEGER NOT NULL DEFAULT
   `
 CREATE TABLE durations (path TEXT PRIMARY KEY, seconds REAL NOT NULL, measured_at INTEGER NOT NULL);
 `,
+  // 10: a logo per channel, drawn on the picture. Channel '' is the whole library.
+  `
+CREATE TABLE channel_logos (channel TEXT PRIMARY KEY COLLATE NOCASE, png BLOB NOT NULL, updated_at INTEGER NOT NULL);
+`,
 ];
 
 export interface Vote {
@@ -673,6 +677,7 @@ export class Store {
       this.#run("INSERT INTO playlists (name, folder) VALUES (?, ?)", to, old.folder);
       this.#fillPlaylist(to, items, old.missing);
       if (active) this.#run("UPDATE player SET playlist = ?", to);
+      this.#run("UPDATE channel_logos SET channel = ? WHERE channel = ?", to, old.name);
       return true;
     });
   }
@@ -756,6 +761,7 @@ export class Store {
       if (!old) return false;
       this.#run("UPDATE player SET playlist = NULL WHERE playlist = ?", name);
       this.#run("DELETE FROM playlists WHERE name = ?", name);
+      this.#run("DELETE FROM channel_logos WHERE channel = ?", old.name);
       if (old.fileName !== null) this.#tombstone(old.name, old.fileName, old.fileMtime);
       return true;
     });
@@ -937,6 +943,35 @@ export class Store {
       "SELECT seen_at AS seenAt, viewers, listeners FROM bot",
     )[0]!;
     return { ...row, listeners: JSON.parse(row.listeners) as string[] };
+  }
+
+  // ---- channel logos: one per playlist, and one for the whole library (null) ----
+
+  setChannelLogo(channel: string | null, png: Buffer, at = Date.now()): void {
+    this.#run(
+      `INSERT INTO channel_logos VALUES (?, ?, ?)
+       ON CONFLICT (channel) DO UPDATE SET png = excluded.png, updated_at = excluded.updated_at`,
+      channel ?? "",
+      png,
+      at,
+    );
+  }
+
+  removeChannelLogo(channel: string | null): boolean {
+    return this.#run("DELETE FROM channel_logos WHERE channel = ?", channel ?? "") > 0;
+  }
+
+  channelLogo(channel: string | null): { png: Buffer; updatedAt: number } | undefined {
+    return this.#all<{ png: Buffer; updatedAt: number }>(
+      "SELECT png, updated_at AS updatedAt FROM channel_logos WHERE channel = ?",
+      channel ?? "",
+    )[0];
+  }
+
+  /** When each channel's logo last changed, by channel name ("" = the whole library). */
+  channelLogoTimes(): Map<string, number> {
+    const rows = this.#all<{ channel: string; at: number }>("SELECT channel, updated_at AS at FROM channel_logos");
+    return new Map(rows.map((r) => [r.channel.toLowerCase(), r.at]));
   }
 
   // ---- file lengths, for the TV Guide ----

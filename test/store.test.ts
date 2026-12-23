@@ -359,3 +359,24 @@ test("a new scan keeps the round's progress, and commercials aren't counted as p
   assert.notEqual(s.player().path, first, "the one already played waits for the next round");
   assert.deepEqual(s.topPlayed(0, 10).map((r) => r.path).sort(), ["a", "b"]);
 });
+
+test("channel logos follow a renamed playlist and go with a deleted one", () => {
+  const s = memoryStore();
+  s.createPlaylist("Late Night", ["a"]);
+  s.setChannelLogo("late night", Buffer.from("png-1"), 5);
+  s.setChannelLogo(null, Buffer.from("png-library"), 6);
+  assert.equal(s.channelLogo("Late Night")!.png.toString(), "png-1", "names ignore case");
+  s.setChannelLogo("Late Night", Buffer.from("png-2"), 7);
+  assert.deepEqual(s.channelLogo("Late Night"), { png: Buffer.from("png-2"), updatedAt: 7 }, "replaced");
+
+  s.renamePlaylist("Late Night", "Midnight Classics");
+  assert.equal(s.channelLogo("Late Night"), undefined);
+  assert.equal(s.channelLogo("Midnight Classics")!.png.toString(), "png-2");
+  assert.deepEqual([...s.channelLogoTimes().keys()].sort(), ["", "midnight classics"]);
+
+  s.deletePlaylist("Midnight Classics");
+  assert.equal(s.channelLogo("Midnight Classics"), undefined);
+  assert.equal(s.channelLogo(null)!.png.toString(), "png-library", "the whole library's stays");
+  assert.equal(s.removeChannelLogo(null), true);
+  assert.equal(s.removeChannelLogo(null), false);
+});

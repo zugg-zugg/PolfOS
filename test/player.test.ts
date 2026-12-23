@@ -16,6 +16,7 @@ function setup(t: TestContext, files: Record<string, Behaviour>, store = memoryS
   const root = mediaFolder(t, ...Object.keys(files));
   const shown: string[] = [];
   const offsets: number[] = [];
+  const logos: (string | undefined)[] = [];
   const stop = new AbortController();
   t.after(() => stop.abort());
 
@@ -31,6 +32,7 @@ function setup(t: TestContext, files: Record<string, Behaviour>, store = memoryS
       }
       const name = basename(source.file);
       shown.push(name);
+      logos.push(source.logo);
       offsets.push(source.offset);
       if (files[name] !== "media error") onPosition?.(source.offset + 20);
       switch (files[name]) {
@@ -59,12 +61,13 @@ function setup(t: TestContext, files: Record<string, Behaviour>, store = memoryS
     log,
     probe: async () => ({ duration: 100, audio: true }),
     onAlive: () => {},
+    logo: async (channel) => (store.channelLogo(channel) ? `logo of ${channel ?? "the library"}` : undefined),
     pollMs: 5,
     retryMs: 40,
   });
   const running = player.run(stop.signal);
   running.catch(() => {});
-  return { store, root, shown, offsets, running, stop };
+  return { store, root, shown, offsets, logos, running, stop };
 }
 
 async function eventually(check: () => boolean, what: string): Promise<void> {
@@ -118,6 +121,22 @@ test("measures the lengths of what's coming up, for the TV Guide", async (t) => 
   await eventually(() => store.durations(["a.mkv", "b.mkv", "c.mkv"]).size === 3, "queued files measured");
   assert.deepEqual(shown, ["a.mkv"], "while the first one is still playing");
   assert.equal(store.durations(["b.mkv"]).get("b.mkv"), 100);
+});
+
+test("shows carry their channel's logo, and commercials go out without it", async (t) => {
+  const store = memoryStore();
+  store.setLiveSetting("commercialsOn", true);
+  store.createPlaylist("Midnight", ["a.mkv", "b.mkv"]);
+  store.setChannelLogo("Midnight", Buffer.from("png"));
+  store.loadPlaylist("Midnight");
+  const { shown, logos } = setup(t, { "a.mkv": "ends", "b.mkv": "ends", "Commercials/ad.mp4": "ends" }, store);
+  await eventually(() => shown.length >= 4, "a show, a break, a show, a break");
+  assert.deepEqual(shown.slice(0, 4).map((name, i) => [name, logos[i]]), [
+    ["a.mkv", "logo of Midnight"],
+    ["ad.mp4", undefined],
+    ["b.mkv", "logo of Midnight"],
+    ["ad.mp4", undefined],
+  ]);
 });
 
 test("pause shows the slate, and resume continues from the same place", async (t) => {

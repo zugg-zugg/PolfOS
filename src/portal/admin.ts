@@ -10,6 +10,7 @@ import type { Settings } from "../core/config.ts";
 import { inFolder, type Library, title } from "../core/library.ts";
 import { DEFAULT_REPORT_SKIPS, reportSkipsPerHour, voteRatio } from "../core/live-settings.ts";
 import type { Log } from "../core/log.ts";
+import { checkPng } from "../core/png.ts";
 import type { Store } from "../core/store.ts";
 import { audience } from "../core/votes.ts";
 import { readLogs, SERVICES } from "../web/logs.ts";
@@ -19,6 +20,10 @@ import { HttpError, type PortalHandler, parse, readJson } from "./server.ts";
 import type { Viewer } from "./viewers.ts";
 
 const STREAMER_ONLINE_MS = 30_000;
+/** Channel logos: FFmpeg scales them down, so this only keeps uploads sensible. */
+const LOGO_MAX_BYTES = 5 * 1024 * 1024;
+/** Base64 is a third bigger, plus the rest of the JSON. */
+const LOGO_BODY_BYTES = Math.ceil((LOGO_MAX_BYTES * 4) / 3) + 4096;
 const SEARCH_LIMIT = 200;
 const BULK_LIMIT = 5_000;
 /** The file list is read again when older than this. */
@@ -48,6 +53,9 @@ const Bodies = {
     voteSkipRatio: z.number().gt(0).max(1).nullable().optional(),
     reportSkipsPerHour: z.int().min(0).max(100).nullable().optional(),
   }),
+  /** name null = the whole library. */
+  logo: z.object({ name: z.string().nullable(), png: z.base64().max(LOGO_BODY_BYTES) }),
+  logoName: z.object({ name: z.string().nullable() }),
   commercials: z.object({
     on: z.boolean().optional(),
     /** null goes back to the default folder. */
@@ -238,10 +246,51 @@ export function adminRoutes(d: AdminDeps): Record<string, PortalHandler> {
       return { added: paths.length };
     },
 
-    "GET /api/admin/playlists": () => ({
-      active: store.player().playlist,
-      playlists: store.playlistInfo().map((p) => ({ name: p.name, size: p.size, folder: p.folder })),
-    }),
+    "GET /api/admin/playlists": () => {
+      const logos = store.channelLogoTimes();
+      return {
+        active: store.player().playlist,
+        playlists: store.playlistInfo().map((p) => ({ name: p.name, size: p.size, folder: p.folder, logo: logos.has(p.name.toLowerCase()) })),
+        libraryLogo: logos.has(""),
+      };
+    },
+
+    /** The logo itself, as a data URL for the preview. No name = the whole library. */
+    "GET /api/admin/logo": ({ url }) => {
+      const name = url.searchParams.get("name");
+      const channel = name === null ? null : playlist(name).name;
+      const logo = store.channelLogo(channel);
+      if (!logo) throw new HttpError(404, "This channel has no logo.");
+      const { width, height } = checkPng(logo.png);
+      return { src: `data:image/png;base64,${logo.png.toString("base64")}`, width, height, updatedAt: logo.updatedAt };
+    },
+
+    "POST /api/admin/logo": async ({ req, viewer }) => {
+      const input = parse(Bodies.logo, await readJson(req, LOGO_BODY_BYTES));
+      const channel = input.name === null ? null : playlist(input.name).name;
+      const png = Buffer.from(input.png, "base64");
+      if (png.length > LOGO_MAX_BYTES) throw new HttpError(413, "The logo must be under 5 MB.");
+      let info;
+      try {
+        info = checkPng(png);
+      } catch (error) {
+        throw new HttpError(400, (error as Error).message);
+      }
+      if (info.width < 300 && info.height < 150) {
+        throw new HttpError(400, `The logo is ${info.width} × ${info.height}. Use at least 300 px wide or 150 px tall, or it looks blurry.`);
+      }
+      store.setChannelLogo(channel, png, d.now());
+      did(viewer, "logo", { channel: channel ?? "(whole library)", width: info.width, height: info.height, bytes: png.length });
+      return { ...info, showsFrom: "the next show" };
+    },
+
+    "POST /api/admin/logo/remove": async ({ req, viewer }) => {
+      const { name } = await body(Bodies.logoName, req);
+      const channel = name === null ? null : playlist(name).name;
+      if (!store.removeChannelLogo(channel)) throw new HttpError(404, "This channel has no logo.");
+      did(viewer, "logo removed", { channel: channel ?? "(whole library)" });
+      return { ok: true };
+    },
 
     "GET /api/admin/playlist": ({ url }) => {
       const p = playlist(url.searchParams.get("name") ?? "");

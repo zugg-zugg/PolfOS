@@ -25,6 +25,8 @@ export interface PlayerDeps {
   probe: (file: string) => Promise<MediaInfo>;
   /** Called regularly while the loop is making progress. */
   onAlive: (status: string) => void;
+  /** The file of a channel's logo (null = the whole library), if it has one. */
+  logo?: (channel: string | null) => Promise<string | undefined>;
   pollMs?: number;
   retryMs?: number;
 }
@@ -39,7 +41,7 @@ export class Player {
   #measuring = false;
 
   constructor(deps: PlayerDeps) {
-    this.#d = { pollMs: 500, retryMs: 30_000, ...deps };
+    this.#d = { pollMs: 500, retryMs: 30_000, logo: async () => undefined, ...deps };
   }
 
   async run(stop: AbortSignal): Promise<void> {
@@ -111,8 +113,10 @@ export class Player {
         return p.playId !== playId || p.paused;
       };
       const start = position;
+      // Commercials go out without the channel's logo, like real TV.
+      const logo = now.commercial ? undefined : await this.#logo(now.playlist);
       const reached = await this.#show(
-        { kind: "file", file, offset: start, audio },
+        { kind: "file", file, offset: start, audio, logo },
         stop,
         "playing",
         changed,
@@ -163,6 +167,16 @@ export class Player {
       store.unblock(this.#failed);
       const next = store.player().playId;
       await this.#slate(stop, "recovering", () => store.player().playId !== next, true);
+    }
+  }
+
+  /** A logo that can't be prepared never stops the show. */
+  async #logo(channel: string | null): Promise<string | undefined> {
+    try {
+      return await this.#d.logo(channel);
+    } catch (error) {
+      this.#d.log.error({ channel, err: error }, "could not prepare the channel logo: playing without it");
+      return undefined;
     }
   }
 
