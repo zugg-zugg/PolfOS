@@ -124,7 +124,10 @@ const backshotChat = new BackshotChat({ store: casinoStore, game: backshot, log 
 backshotChat.start();
 const backshotTournaments = new BackshotTournaments({ store: casinoStore, casino, game: backshot, stats: backshotStats, log });
 backshotTournaments.startClock();
-const backshotStreams = new BackshotStreams(backshot, async (cookie) => (await viewers.check(cookie)) !== undefined);
+const backshotStreams = new BackshotStreams(backshot, async (cookie) => (await viewers.check(cookie)) !== undefined, {
+  rating: (userId) => backshotStats.stats(userId).rating,
+  hidden: (userId) => store.isInvisible(userId),
+});
 const chat = new BustinChat({ bustin, money, log, recheck: async (cookie) => (await viewers.check(cookie)) !== undefined });
 const emotes = new BustinEmotes({ bustin, money, dir: env("BUSTIN_EMOTE_DIR", "/data/bustin/emotes") });
 chat.setEmotes(emotes.lookup);
