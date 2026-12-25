@@ -289,7 +289,7 @@ can't be changed while a round is open. The Provably Fair window's "Verify a Hil
 redoes the cards in the browser, replays the guesses and compares cards and multiplier with the
 casino's. Bet History's Verify fills it in.
 
-**Server authority.** The round lives in the `hilo_rounds` table (casino migration 11): bet, seed
+**Server authority.** The round lives in the `hilo_rounds` table (casino migration 13): bet, seed
 and nonce, the edge and caps locked at the start, the called shot (mark, stake, table multiplier,
 bonus paid and when), and the guesses and skips so far. One open round per player (a unique index);
 it comes back on reload. Only cards already turned are ever sent. When it ends it is one bet (game
@@ -605,7 +605,7 @@ and `respins`), `bet.bonus`, `bet.rejected` (reasons `disabled`, `symbol`, `amou
 (`game: "bayou-free"`, `prizes`, `landed`, `bonusBp`, `payout`, `balanceAfter`, the seeds and nonce),
 `freespin.rejected` (`season`, `player`, `notReady`) and `freespin.error`.
 
-## Backshot Billiards (being built)
+## Backshot Billiards
 
 Player-vs-player 8-ball. The house takes nothing and VIP and punch card bonuses don't apply.
 
@@ -639,3 +639,66 @@ Player-vs-player 8-ball. The house takes nothing and VIP and punch card bonuses 
   - **Open tables** nobody joins close after 30 minutes and hand the stake back (end reason `expired`).
   - **Settings** (Control Panel, Casino tab, Backshot Billiards): `backshotEnabled`, `backshotFlagChips`, `backshotXpBp`.
   - **Events:** `backshot.open`, `backshot.join`, `backshot.end`, `backshot.flag`, `backshot.xp`.
+- **The table window** (`src/portal/public/backshot.js` and `.css`, shared drawing and the rack check in
+  `backshot-shared.js`): a lobby with Tables, Watch, Leaderboard, My Stats and Rules tabs, and the table
+  itself. Players aim with the pointer (click to lock, arrow keys to fine-tune), set power and spin, and
+  shoot. On the 8 they click a pocket to call it. Everyone at the table plays back the same frames from
+  the match stream (`/api/casino/backshot/events?id=`). Each stream gets the match with its own seat in
+  `you`; the game itself sends it with `you: null`. The cloth and rail colours are CSS variables
+  (`--bs-felt` and friends), so each theme can repaint the table.
+  - **Provably Fair:** the casino's Provably Fair window has a Backshot box. A finished match's
+    Check fairness button fills it in; it rebuilds the rack and the breaker and checks the seed's hash.
+  - **Control Panel** (`backshot-admin.js`): the three settings, plus every open table and live match with
+    a Call off button (draw, chips back, in the admin history).
+- **Shooting** (browser side, `backshot.js`): the cue follows the mouse. Press and drag straight back to
+  set the power (a pull of `PULL_FULL`, 0.32 m of table, is 100 %), and let go to shoot. Letting go without
+  pulling, Esc or a right-click calls the stroke off. Moving sideways during a pull doesn't turn the cue. On a
+  touch screen a tap aims. Keys: the arrows fine-tune the aim (Shift for finer) and hold it until the mouse moves
+  away, Up and Down set the power on the meter, and Space shoots at it. The server only ever gets the angle,
+  power and spin, so none of this changes the physics or what Provably Fair checks.
+- **The table screen:** players and the shot clock on top, spin and buttons on the left, the power meter on the
+  right, then the hint, the chat and an **At the table** list.
+  - **Live cue:** while it's your turn, the browser sends where your cue is (`POST /api/casino/backshot/aim`,
+    at most every 100 ms; the server passes on at most one every `AIM_EVERY_MS`, 50 ms, per match). It goes out
+    as an `aim` event on the match's stream, so the opponent and spectators see the cue and the power meter
+    move. Nothing is stored or logged.
+  - **At the table** lists both players, then spectators by name, with their ratings, as a `crowd` event
+    whenever someone opens or closes the match. Spectators in PolfIM's invisible mode stay off the list.
+- **Table chat** (`src/casino/backshot-chat.ts`, migration 11, browser side `backshot-chat.js`): one chat per
+  match, shared by both players and everyone watching. It's open while the table is open or the match is
+  on, and for 2 minutes after a played match ends, for a "gg" (`CHAT_AFTER_MATCH_SECONDS`). Browsers keep
+  the match's stream open that long. Up to 300 characters a line and 20 lines per 20 seconds. Lines go out
+  on the match's stream (`chat` and `chat-delete` events), and the history (latest 50) is fetched again
+  whenever the stream reconnects. Chat is kept **7 days**, deleted lines included.
+  - **Moderation (admins only):** delete a line, or time a player out of every table's chat for 1 minute,
+    10 minutes, 1 hour or 1 day (or lift it). Both go in the admin history. Admins aren't held by timeouts.
+  - **Events:** `backshot.chat` (with the text), `backshot.chat.rejected`, `backshot.chat.delete`,
+    `backshot.chat.timeout`.
+- **Tournaments** (`src/casino/backshot-tournament.ts`, migration 12, browser side `backshot-tourney.js`,
+  Control Panel in `backshot-admin.js`). The owner's rules:
+  - **Admins only** set them up: a name, the most players (2 to 64), and who pays. **House-paid:** the admin
+    sets the prize pool and the house pays it. **Entry fee:** each player pays it at sign-up (ledger kind
+    `backshot_entry`), and the pool is every fee. The house takes nothing either way.
+  - Players sign up and can withdraw (fee back) until an admin starts it. Starting draws the bracket and
+    closes any casual table an entrant has open.
+  - **Single elimination, one rack a match.** No chips change hands in a match; ratings and stats count.
+    The **two semi-final losers play off for 3rd**, so 1st to 4th are decided exactly.
+  - **The draw is random and provably fair:** entrants sorted by user ID, then shuffled from the end with
+    `floats(serverSeed, "id1,id2,…", 0)`. Seed 1 is first. Bracket positions follow the usual seed order
+    (for 8: 1, 8, 4, 5, 2, 7, 3, 6), so byes go to the first seeds drawn. The seed's hash shows at sign-up,
+    and the seed itself once the bracket is drawn. Provably Fair has a box that redoes the draw.
+  - A match starts when both its players are known and free. **They get 10 minutes to come to the table**
+    (`show_by`); the shot clock starts once both are there. If only one comes, they go through (rated). If
+    nobody comes, the higher seed (seat a) goes through, unrated. After that the usual 3-minute away rule
+    applies.
+  - **Prizes:** 1 to 4 paid places. By default the split depends on entrants: 2–4 players 100 %, 5–8 70/30,
+    9 or more 50/30/20. The admin can set their own split (1 to 4 shares adding up to 100 %) when setting it
+    up. A place nobody finished in, and any rounding, goes to 1st. Prizes are ledger kind `backshot_prize`,
+    and the result goes into everyone's lifetime stats (`recordTournament`).
+  - A player still in a tournament (or waiting for the 3rd-place playoff) can't sit at casual tables.
+  - Admins can **award** a stuck tournament match to one player (unrated) instead of calling it off, and
+    can **call off** a whole tournament: matches on end with nobody going through and every entry fee goes
+    back. The season ending does the same. Setting up, starting, calling off and awarding are in the admin
+    history.
+  - **Events:** `backshot.tourney.create`, `.signup`, `.withdraw`, `.start` (with the seeds and the revealed
+    seed), `.match`, `.advance`, `.finish`, `.cancel`.

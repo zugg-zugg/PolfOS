@@ -32,10 +32,20 @@ function players(split) {
  * `{ minPlayers, maxPlayers, sharesBp }`) on the bracket page to add how the
  * prize pool is shared. Uses the casino's `.help` styles.
  */
-export function rulesPanel({ shotClockSeconds, forfeitSeconds, openTableMinutes, xpBp, prizeSplits = null }) {
+export function rulesPanel({ shotClockSeconds, forfeitSeconds, openTableMinutes, xpBp, prizeSplits = null, showUpMinutes = 10 }) {
   return h("div", { class: "help backshot-rules" },
     h("h3", {}, "Backshot Billiards: 8-ball"),
     h("p", {}, "Two players, one table. Pot all of your balls, then pot the 8 to win the rack. Solids are 1 to 7 and stripes are 9 to 15."),
+
+    h("h3", {}, "How to shoot"),
+    h("ul", {},
+      h("li", {}, "Move the mouse to aim. The cue follows it, and the dotted line shows where the cue ball goes."),
+      h("li", {}, "Press and hold the mouse button, then drag straight back. The further you pull, the harder the shot. The meter beside the table shows the power."),
+      h("li", {}, "Let go to shoot. To call a shot off, let go without pulling, press Esc or right-click."),
+      h("li", {}, "Click the white ball on the left to add spin. Double-click it to take the spin off."),
+      h("li", {}, "On a touch screen, tap to aim, then drag back and let go."),
+      h("li", {}, "Keys: the arrows fine-tune the aim (hold Shift for finer), Up and Down set the power, and Space shoots."),
+    ),
 
     h("h3", {}, "The break"),
     h("ul", {},
@@ -95,13 +105,24 @@ export function rulesPanel({ shotClockSeconds, forfeitSeconds, openTableMinutes,
 
     prizeSplits
       ? [
+          h("h3", {}, "Tournaments"),
+          h("ul", {},
+            h("li", {}, "Admins set tournaments up. Sign up before it starts. You can withdraw until then."),
+            h("li", {}, "Single elimination, and every match is one rack."),
+            h("li", {}, "The bracket is a random draw from the tournament's seed. Check it in Provably Fair. When the players don't fill the bracket, the first seeds drawn get a bye."),
+            h("li", {}, `When your match is ready, you have ${showUpMinutes} minutes to come to the table. If only one player comes, they go through. If nobody comes, the higher seed goes through.`),
+            h("li", {}, "The two semi-final losers play off for 3rd place."),
+            h("li", {}, "Until you're out, you can't play at casual tables."),
+            h("li", {}, "If a tournament is called off, or the season ends first, every entry fee goes back."),
+          ),
           h("h3", {}, "Tournament prizes"),
-          h("p", {}, "Matches are single elimination. How the prize pool is shared depends on how many players entered:"),
+          h("p", {}, "Either the house pays the prize pool, or the pool is every player's entry fee. The house takes nothing. Unless the admin set a different split, the pool is shared like this:"),
           h("ul", {},
             prizeSplits.map((s) =>
               h("li", {}, `${players(s)}: ${s.sharesBp.length === 1 ? "winner takes all" : `${shares(s.sharesBp)} %`}`),
             ),
           ),
+          h("p", {}, "Each tournament's page shows the split it uses. A prize for a place nobody finished in goes to the winner."),
         ]
       : null,
   );

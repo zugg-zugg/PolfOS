@@ -14,18 +14,20 @@ import { Casino } from "../src/casino/casino.ts";
 import { CasinoStore } from "../src/casino/store.ts";
 import { BlackjackGame } from "../src/casino/blackjack-game.ts";
 import { MinesGame } from "../src/casino/mines-game.ts";
+import { BackshotChat } from "../src/casino/backshot-chat.ts";
 import { HiloGame } from "../src/casino/hilo-game.ts";
 import { BackshotGame } from "../src/casino/backshot-game.ts";
 import { BackshotStats } from "../src/casino/backshot-stats.ts";
+import { BackshotTournaments } from "../src/casino/backshot-tournament.ts";
 import { BackshotStreams } from "../src/portal/backshot-routes.ts";
 import { Discord } from "../src/portal/discord.ts";
-import { createPortalServer, STREAM_TOKEN_TTL_S } from "../src/portal/server.ts";
+import { CHANNEL_COOLDOWN_MS, createPortalServer, STREAM_TOKEN_TTL_S } from "../src/portal/server.ts";
 import { Bustin, type RelayPath } from "../src/bustin/bustin.ts";
 import { BustinChat } from "../src/bustin/chat.ts";
 import { BustinEmotes } from "../src/bustin/emotes.ts";
 import { BustinMoney } from "../src/bustin/money.ts";
 import { RECHECK_MS, Viewers } from "../src/portal/viewers.ts";
-import { log, tempDir } from "./helpers.ts";
+import { log, makePng, tempDir } from "./helpers.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { Library } from "../src/core/library.ts";
@@ -161,7 +163,16 @@ async function start(t: TestContext, adminRoleId?: string, media?: string[], wit
   if (chat && emotes) chat.setEmotes(emotes.lookup);
   const backshotStats = casinoStore && new BackshotStats({ store: casinoStore, now: () => clock.now });
   const backshotGame = casinoStore && casino && backshotStats && new BackshotGame({ store: casinoStore, casino, stats: backshotStats, log, now: () => clock.now });
-  const backshot = backshotGame && backshotStats ? { game: backshotGame, stats: backshotStats, streams: new BackshotStreams(backshotGame) } : undefined;
+  const backshot =
+    backshotGame && backshotStats && casinoStore
+      ? {
+          game: backshotGame,
+          stats: backshotStats,
+          streams: new BackshotStreams(backshotGame),
+          chat: new BackshotChat({ store: casinoStore, game: backshotGame, log, now: () => clock.now }),
+          tournaments: new BackshotTournaments({ store: casinoStore, casino: casino!, game: backshotGame, stats: backshotStats, log, now: () => clock.now }),
+        }
+      : undefined;
   const server = createPortalServer({
     store,
     discord,
@@ -267,7 +278,7 @@ test("people without the role, or outside the server, can't log in", async (t) =
 
 test("every API route needs a session, and changes need the fetch header", async (t) => {
   const { call, login } = await start(t);
-  for (const path of ["/api/me", "/api/stream", "/api/now", "/api/help"]) {
+  for (const path of ["/api/me", "/api/stream", "/api/now", "/api/guide", "/api/help"]) {
     assert.equal((await call(path)).status, 401, path);
   }
   assert.equal((await call("/api/vote-skip", { method: "POST" })).status, 401);
@@ -573,6 +584,39 @@ test("the lobby keeps history and reaches everyone live", async (t) => {
   assert.equal(got!.data.body, "hello room");
   assert.deepEqual((await call("/api/lobby", { cookie: b })).json.map((m: any) => m.body), ["hello room"]);
   assert.equal((await call("/api/lobby/say", { cookie: a, method: "POST", body: { body: "  " } })).status, 400);
+});
+
+test("anyone can change the channel, once a minute, and it switches right away", async (t) => {
+  const { call, login, store, clock } = await start(t);
+  store.createPlaylist("Cartoons", ["Toons/Duck.mkv", "Toons/Cat.mkv"]);
+  store.createPlaylist("Movies", ["Movies/Alien.mkv"]);
+  store.createPlaylist("Empty", []);
+  store.enqueue("Shows/Pilot.mkv", "u");
+  store.advance(store.player().playId);
+  const a = await login(user("400000000000000004"));
+
+  const list = (await call("/api/channels", { cookie: a })).json;
+  assert.equal(list.active, null);
+  assert.deepEqual(list.channels.map((c: any) => c.name), ["Cartoons", "Movies"], "empty playlists aren't channels");
+
+  assert.equal((await call("/api/channel", { cookie: a, method: "POST", body: { name: "Empty" } })).status, 404);
+  assert.equal((await call("/api/channel", { cookie: a, method: "POST", body: { name: "Nope" } })).status, 404);
+  assert.deepEqual((await call("/api/channel", { cookie: a, method: "POST", body: { name: "cartoons" } })).json, { active: "Cartoons" });
+  assert.equal(store.player().playlist, "Cartoons");
+  assert.equal(store.player().path, "Toons/Duck.mkv", "the new channel starts now, not after this video");
+  assert.equal((await call("/api/now", { cookie: a })).json.playlist, "Cartoons");
+
+  const b = await login(user("500000000000000005"));
+  const soon = await call("/api/channel", { cookie: b, method: "POST", body: { name: "Movies" } });
+  assert.equal(soon.status, 429);
+  assert.match(soon.json.error, /Try again in 60 seconds/);
+  clock.now += CHANNEL_COOLDOWN_MS;
+  assert.equal((await call("/api/channel", { cookie: b, method: "POST", body: { name: "Movies" } })).status, 200);
+  assert.equal(store.player().path, "Movies/Alien.mkv");
+  clock.now += CHANNEL_COOLDOWN_MS;
+  assert.equal((await call("/api/channel", { cookie: b, method: "POST", body: { name: "Movies" } })).status, 409, "already on it");
+  assert.deepEqual((await call("/api/channel", { cookie: b, method: "POST", body: { name: null } })).json, { active: null });
+  assert.equal((await call("/api/lobby", { cookie: a })).json.at(-1).body, "User 500000000000000005 changed the channel to Shuffle (the whole library).");
 });
 
 test("reports skip and flag the video, up to the hourly limit, and wait for the bot", async (t) => {
@@ -1128,6 +1172,9 @@ test("Backshot Billiards: tables, a live match stream, presence, the clock, and 
   assert.equal(joined.json.status, "playing");
   const seen = await stream.waitFor("match", 2);
   assert.equal(seen.at(-1)!.data.match.status, "playing");
+  assert.equal(seen.at(-1)!.data.match.you, 0, "b joined, but a's stream shows a's own seat");
+  const watcher = await events(t, base, admin, `/api/casino/backshot/events?id=${table.id}`);
+  assert.equal((await watcher.waitFor("match"))[0]!.data.match.you, null);
 
   // b has no stream open, so b is away; a is here.
   backshot!.game.present("500000000000000005", false);
@@ -1142,6 +1189,8 @@ test("Backshot Billiards: tables, a live match stream, presence, the clock, and 
   const shot = (await call("/api/casino/backshot/shoot", { method: "POST", cookie: shooter, body: { id: table.id, angle: 0, power: 1, spinX: 0, spinY: 0 } })).json;
   assert.ok(shot.result.frames.length > 0);
   assert.ok((await stream.waitFor("shot"))[0]!.data.result.frames.length > 0, "the stream gets the frames");
+  assert.equal((await stream.waitFor("shot"))[0]!.data.match.you, 0);
+  assert.equal((await watcher.waitFor("shot"))[0]!.data.match.you, null, "a spectator has no seat");
   assert.deepEqual((await call(`/api/casino/backshot/match/log?id=${table.id}`, { cookie: b })).json.map((l: { kind: string }) => l.kind), ["place", "shot"]);
 
   // b stays away for 3 minutes and forfeits.
@@ -1166,5 +1215,150 @@ test("Backshot Billiards: tables, a live match stream, presence, the clock, and 
   assert.equal(voided.json.status, "cancelled");
   assert.deepEqual(store.adminLog(10).map((x) => x.action).filter((x) => x.startsWith("backshot")).sort(), ["backshot setting", "backshot void match"]);
   stream.close();
+  watcher.close();
 });
 
+test("Backshot table chat: anyone signed in can talk at a table, and only admins moderate, in the admin history", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, base, store } = await start(t, ADMIN, undefined, true);
+  const a = await login(user("400000000000000004"));
+  const c = await login(user("700000000000000007"));
+  const admin = await login(user("600000000000000006", [ROLE, ADMIN]));
+  await call("/api/casino/enter", { method: "POST", cookie: a });
+  const table = (await call("/api/casino/backshot/open", { method: "POST", cookie: a, body: { wager: "winner", amount: 0 } })).json;
+
+  const stream = await events(t, base, a, `/api/casino/backshot/events?id=${table.id}`);
+  const said = await call("/api/casino/backshot/chat", { method: "POST", cookie: c, body: { id: table.id, text: "can I play next?" } });
+  assert.equal(said.status, 200, "a spectator who never entered the casino can still chat");
+  assert.equal((await stream.waitFor("chat"))[0]!.data.line.body, "can I play next?");
+  const got = (await call(`/api/casino/backshot/chat?id=${table.id}`, { cookie: a })).json;
+  assert.deepEqual([got.lines.length, got.moderator, got.timedOutUntil], [1, false, null]);
+  assert.equal((await call(`/api/casino/backshot/chat?id=${table.id}`, { cookie: admin })).json.moderator, true);
+
+  assert.equal((await call("/api/admin/casino/backshot/chat/delete", { method: "POST", cookie: a, body: { messageId: said.json.id } })).status, 403);
+  assert.equal((await call("/api/admin/casino/backshot/chat/delete", { method: "POST", cookie: admin, body: { messageId: said.json.id } })).status, 200);
+  assert.equal((await stream.waitFor("chat-delete"))[0]!.data.id, said.json.id);
+  assert.equal((await call("/api/admin/casino/backshot/chat/timeout", { method: "POST", cookie: admin, body: { userId: "700000000000000007", seconds: 3600 } })).status, 200);
+  const refused = await call("/api/casino/backshot/chat", { method: "POST", cookie: c, body: { id: table.id, text: "hello?" } });
+  assert.equal(refused.status, 403);
+  assert.ok((await call(`/api/casino/backshot/chat?id=${table.id}`, { cookie: c })).json.timedOutUntil > 0);
+  assert.deepEqual(store.adminLog(10).map((x) => x.action).filter((x) => x.startsWith("backshot chat")).sort(), ["backshot chat delete", "backshot chat timeout"]);
+  stream.close();
+});
+
+test("Backshot tournaments: admins create and start them, players sign up, and it's all in the admin history", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, store } = await start(t, ADMIN, undefined, true);
+  const a = await login(user("400000000000000004"));
+  const b = await login(user("500000000000000005"));
+  const admin = await login(user("600000000000000006", [ROLE, ADMIN]));
+  for (const c of [a, b]) await call("/api/casino/enter", { method: "POST", cookie: c });
+  const body = { name: "Rack Attack", funding: "entry", amount: 500, maxPlayers: 8, splitBp: null };
+
+  assert.equal((await call("/api/admin/casino/backshot/tournament/create", { method: "POST", cookie: a, body })).status, 403);
+  assert.equal((await call("/api/admin/casino/backshot/tournament/create", { method: "POST", cookie: admin, body: { ...body, funding: "free" } })).status, 400);
+  const created = (await call("/api/admin/casino/backshot/tournament/create", { method: "POST", cookie: admin, body })).json;
+  for (const c of [a, b]) assert.equal((await call("/api/casino/backshot/tournament/signup", { method: "POST", cookie: c, body: { id: created.id } })).status, 200);
+  const list = (await call("/api/casino/backshot/tournaments", { cookie: a })).json;
+  assert.deepEqual([list.tournaments[0].entrants.length, list.tournaments[0].entered, list.tournaments[0].pool], [2, true, 1000]);
+  assert.equal(list.prizeSplits.length, 3);
+
+  assert.equal((await call("/api/admin/casino/backshot/tournament/start", { method: "POST", cookie: a, body: { id: created.id } })).status, 403);
+  const started = (await call("/api/admin/casino/backshot/tournament/start", { method: "POST", cookie: admin, body: { id: created.id } })).json;
+  const final = started.bracket.rounds[0][0];
+  assert.equal(final.status, "playing");
+  const awarded = await call("/api/admin/casino/backshot/award", { method: "POST", cookie: admin, body: { id: final.matchId, seat: 0 } });
+  assert.equal(awarded.status, 200);
+  const done = (await call(`/api/casino/backshot/tournament?id=${created.id}`, { cookie: b })).json;
+  assert.equal(done.status, "done");
+  assert.equal(done.result.prizes[final.players[0].userId], 1000);
+  assert.deepEqual(
+    store.adminLog(20).map((x) => x.action).filter((x) => x.startsWith("backshot")).sort(),
+    ["backshot award match", "backshot tournament create", "backshot tournament start"],
+  );
+});
+
+
+test("commercial breaks: set in the Control Panel, shown to viewers without the ad's name", async (t) => {
+  const ADMIN = "900000000000000009";
+  const media = ["Movies/A.mkv", "Movies/B.mkv", "Commercials/Cola 1987.mp4", "Commercials/Toys.mp4"];
+  const { call, login, store } = await start(t, ADMIN, media);
+  store.enqueue("Movies/A.mkv", "u");
+  store.enqueue("Movies/B.mkv", "u");
+  store.advance(store.player().playId);
+  const viewer = await login(user("400000000000000004"));
+  const admin = await login(user("500000000000000005", [ROLE, ADMIN]));
+  const set = (body: object, cookie = admin) => call("/api/admin/commercials", { cookie, method: "POST", body });
+
+  assert.equal((await set({ on: true }, viewer)).status, 403);
+  assert.deepEqual((await call("/api/admin/overview", { cookie: admin })).json.commercials,
+    { on: false, folder: "Commercials", defaultFolder: "Commercials", count: 0, checked: true });
+  assert.equal((await set({ folder: "../etc" })).status, 400, "stays inside the media folder");
+  assert.equal((await set({ on: true, folder: "Nope" })).status, 400, "a folder that can't be read is reported");
+  const on = await set({ on: true, folder: " \\Commercials\\ " });
+  assert.equal(on.status, 200);
+  assert.deepEqual([on.json.on, on.json.folder, on.json.count], [true, "Commercials", 2]);
+
+  assert.deepEqual((await call("/api/now", { cookie: viewer })).json.upNext, ["Commercial break", "B"]);
+  assert.equal((await call("/api/admin/player", { cookie: admin, method: "POST", body: { action: "skip" } })).status, 200);
+  const now = (await call("/api/now", { cookie: viewer })).json;
+  assert.deepEqual([now.title, now.commercial, now.upNext], ["Commercial break", true, ["B"]]);
+  assert.ok(store.player().path!.startsWith("Commercials/"));
+  await new Promise((r) => setTimeout(r, 2_200)); // past a tick of the lobby announcer (every 2 s)
+  const lobby = (await call("/api/lobby", { cookie: viewer })).json.map((m: any) => m.body);
+  assert.ok(lobby.includes(`User 500000000000000005 skipped A.`));
+  assert.ok(!lobby.some((b: string) => b.includes("Cola") || b.includes("Toys")), "ads aren't named in the lobby");
+
+  const audit = (await call("/api/admin/audit", { cookie: admin })).json;
+  assert.ok(audit.some((r: any) => r.detail.includes("commercialsOn")));
+  assert.equal((await set({ on: false })).json.on, false);
+  assert.deepEqual((await call("/api/now", { cookie: viewer })).json.upNext, ["B"]);
+});
+
+test("the TV Guide lists what's on and when, from the files' measured lengths", async (t) => {
+  const { call, login, store, clock } = await start(t);
+  store.enqueue("TV/A.mkv", "u");
+  store.enqueue("TV/B.mkv", "u");
+  store.enqueue("TV/C.mkv", "u");
+  store.advance(store.player().playId);
+  store.saveProgress(store.player().playId, 300, 1200);
+  store.saveDuration("TV/B.mkv", 1800);
+  const cookie = await login(user("400000000000000004"));
+  const g = (await call("/api/guide", { cookie })).json;
+  assert.equal(g.now, clock.now);
+  assert.deepEqual(g.entries.map((e: any) => [e.title, e.now, e.start === null ? null : (e.start - clock.now) / 60_000]),
+    [["A", true, -5], ["B", false, 15], ["C", false, 45]]);
+  assert.equal(g.entries[2].end, null, "C hasn't been measured yet");
+});
+
+test("channel logos: admins upload, preview and remove them; bad files are refused", async (t) => {
+  const ADMIN = "900000000000000009";
+  const { call, login, store } = await start(t, ADMIN);
+  store.createPlaylist("Movements Midnight Classics", []);
+  const viewer = await login(user("400000000000000004"));
+  const admin = await login(user("500000000000000005", [ROLE, ADMIN]));
+  const send = (name: string | null, png: Buffer, cookie = admin) =>
+    call("/api/admin/logo", { cookie, method: "POST", body: { name, png: png.toString("base64") } });
+  const logo = makePng(2048, 512);
+
+  assert.equal((await send("Movements Midnight Classics", logo, viewer)).status, 403);
+  assert.equal((await send("Nope", logo)).status, 404);
+  assert.match((await send(null, Buffer.from("not a png"))).json.error, /isn't a PNG/);
+  assert.match((await send(null, makePng(200, 100))).json.error, /at least 300 px wide or 150 px tall/);
+
+  const saved = await send("movements midnight classics", logo);
+  assert.equal(saved.status, 200);
+  assert.deepEqual([saved.json.width, saved.json.height, saved.json.transparent], [2048, 512, true]);
+  assert.ok(store.channelLogo("Movements Midnight Classics")!.png.equals(logo));
+  const list = (await call("/api/admin/playlists", { cookie: admin })).json;
+  assert.deepEqual([list.libraryLogo, list.playlists[0].logo], [false, true]);
+
+  const preview = (await call(`/api/admin/logo?name=${encodeURIComponent("Movements Midnight Classics")}`, { cookie: admin })).json;
+  assert.equal(preview.src, `data:image/png;base64,${logo.toString("base64")}`);
+  assert.equal((await call("/api/admin/logo", { cookie: admin })).status, 404, "the whole library has none yet");
+
+  assert.equal((await call("/api/admin/logo/remove", { cookie: admin, method: "POST", body: { name: "Movements Midnight Classics" } })).status, 200);
+  assert.equal(store.channelLogo("Movements Midnight Classics"), undefined);
+  const audit = (await call("/api/admin/audit", { cookie: admin })).json.map((r: any) => r.action);
+  assert.deepEqual(audit.slice(0, 2), ["logo removed", "logo"]);
+});

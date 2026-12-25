@@ -434,6 +434,49 @@ body.xmas .marquee { background: linear-gradient(180deg, #0f4d22, #062b13); }
 .live-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 6px currentColor; }
 .live-dot.off { color: #9aa3b5; }
 
+/* Hide panel: the picture takes the whole window; the controls stay. */
+.tv.theater { grid-template-columns: minmax(0, 1fr); }
+.tv.theater .tv-side,
+.tv.theater .marquee { display: none; }
+
+/* The Channels menu opens upward from the controls, like a Start menu. */
+.channel-picker { position: relative; }
+.channel-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 5;
+  width: 240px;
+  max-height: 320px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: #000;
+  border: 1px solid #0831d9;
+  border-radius: 6px 6px 0 0;
+  box-shadow: 2px 2px 6px rgba(0, 0, 0, 0.5);
+}
+.channel-menu[hidden] { display: none; }
+.channel-menu-title { padding: 5px 8px; border-radius: 5px 5px 0 0; background: linear-gradient(180deg, #2a6cf0, #0a3fc4); color: #fff; font: bold 12px var(--title-font); }
+.channel-list { margin: 0; padding: 4px; list-style: none; overflow-y: auto; }
+.channel-list li.muted { padding: 6px; }
+.channel-list button { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 6px; width: 100%; padding: 4px 6px; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.channel-list button:hover,
+.channel-list button:focus-visible { background: #316ac5; color: #fff; outline: none; }
+.channel-list button:hover .muted,
+.channel-list button:focus-visible .muted { color: #dfe8ff; }
+.channel-list button.on { font-weight: bold; }
+.channel-list button.on .channel-name::after { content: " \25C0"; }
+.channel-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.channel-number { padding: 1px 3px; background: #10131c; color: #5dff7a; font: bold 11px "Courier New", monospace; text-align: center; border: 1px inset #555; }
+.channel-message { padding: 0 8px 6px; color: #b00000; }
+.channel-message:empty { display: none; }
+body.xmas .channel-menu { border-color: #0f6a2b; }
+body.xmas .channel-menu-title { background: linear-gradient(180deg, #1c8a3c, #0f5a25); }
+body.xmas .channel-list button:hover,
+body.xmas .channel-list button:focus-visible { background: #b3261e; }
+body.xmas .channel-number { color: #ff6b6b; }
+
 .progress { height: 14px; border: 1px solid #686868; border-radius: 3px; background: #fff; padding: 1px; margin: 6px 0 4px; }
 .progress > div {
   height: 100%;
@@ -907,6 +950,16 @@ body.xmas .start { box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.9), 2px 0 3px
 .cp-list { margin: 4px 0; padding: 0; list-style: none; max-height: 320px; overflow-y: auto; border: 1px solid #d0d0bf; background: #fff; }
 .cp-list li { display: flex; align-items: center; gap: 4px; padding: 3px 6px; border-bottom: 1px solid #eeede3; }
 .cp-list li:last-child { border-bottom: 0; }
+/* A channel logo's preview, on a dark checkerboard so its see-through parts show. */
+.cp-logo-preview { margin-top: 6px; }
+.cp-logo-stage {
+  display: flex;
+  justify-content: flex-end;
+  padding: 10px;
+  border: 2px inset #8e8c7e;
+  background: repeating-conic-gradient(#2b2b2b 0 25%, #3a3a3a 0 50%) 0 0 / 16px 16px;
+}
+.cp-logo-stage img { max-width: 100%; max-height: 90px; }
 .cp-grow { flex: 1; min-width: 0; overflow-wrap: anywhere; user-select: text; }
 .cp-left { justify-content: flex-start; flex-wrap: wrap; margin-top: 4px; }
 .cp-search input { width: 100%; font: inherit; }

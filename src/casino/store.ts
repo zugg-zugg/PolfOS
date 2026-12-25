@@ -381,7 +381,61 @@ CREATE TABLE backshot_shots (
   PRIMARY KEY (match_id, n)
 );
 `,
-  // 11: Hilo rounds. The cards to come never leave the server until the round ends. A called shot's
+  // 11: Backshot Billiards table chat, kept 7 days (deleted lines too, for the record),
+  // and chat timeouts, which cover every table's chat.
+  `
+CREATE TABLE backshot_chat (
+  id INTEGER PRIMARY KEY,
+  match_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  body TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  deleted_by TEXT,
+  deleted_at INTEGER
+);
+CREATE INDEX backshot_chat_match ON backshot_chat (match_id, id);
+CREATE INDEX backshot_chat_at ON backshot_chat (at);
+CREATE TABLE backshot_chat_timeouts (
+  user_id TEXT PRIMARY KEY,
+  until INTEGER NOT NULL,
+  by TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+`,  // 12: Backshot Billiards tournaments. Admins create them; players sign up (paying the
+  // entry fee, ledger kind backshot_entry, if there is one); the bracket is drawn from the
+  // tournament's server seed when it starts and kept as JSON. Prizes are backshot_prize.
+  // Tournament matches wait for their players (show_by) before the shot clock starts.
+  `
+CREATE TABLE backshot_tournaments (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL,
+  funding TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  max_players INTEGER NOT NULL,
+  split TEXT,
+  server_seed TEXT NOT NULL,
+  server_hash TEXT NOT NULL,
+  season_id INTEGER,
+  bracket TEXT,
+  result TEXT,
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  ended_at INTEGER,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE backshot_tournament_entries (
+  tournament_id TEXT NOT NULL REFERENCES backshot_tournaments (id),
+  user_id TEXT NOT NULL,
+  fee INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (tournament_id, user_id)
+);
+ALTER TABLE backshot_matches ADD COLUMN show_by INTEGER;
+`,
+  // 13: Hilo rounds. The cards to come never leave the server until the round ends. A called shot's
   // stake, table multiplier and bonus are kept on the round; the bonus is paid the moment the mark is hit.
   `
 CREATE TABLE hilo_rounds (
@@ -507,7 +561,7 @@ export interface CasinoEvent {
   data: Record<string, unknown>;
 }
 
-export type LedgerKind = "grant" | "bet" | "payout" | "bonus" | "daily" | "freespin" | "season" | "adjust" | "bustin_give" | "bustin_get" | "backshot_hold" | "backshot_pay";
+export type LedgerKind = "grant" | "bet" | "payout" | "bonus" | "daily" | "freespin" | "season" | "adjust" | "bustin_give" | "bustin_get" | "backshot_hold" | "backshot_pay" | "backshot_entry" | "backshot_prize";
 
 export class CasinoStore {
   readonly #db: Database.Database;

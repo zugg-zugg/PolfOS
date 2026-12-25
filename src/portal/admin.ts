@@ -1,8 +1,16 @@
 import { z } from "zod";
+import {
+  cleanFolder,
+  commercialsFolder,
+  commercialsOn,
+  DEFAULT_COMMERCIALS_FOLDER,
+  shownTitle,
+} from "../core/commercials.ts";
 import type { Settings } from "../core/config.ts";
 import { inFolder, type Library, title } from "../core/library.ts";
 import { DEFAULT_REPORT_SKIPS, reportSkipsPerHour, voteRatio } from "../core/live-settings.ts";
 import type { Log } from "../core/log.ts";
+import { checkPng } from "../core/png.ts";
 import type { Store } from "../core/store.ts";
 import { audience } from "../core/votes.ts";
 import { readLogs, SERVICES } from "../web/logs.ts";
@@ -12,6 +20,10 @@ import { HttpError, type PortalHandler, parse, readJson } from "./server.ts";
 import type { Viewer } from "./viewers.ts";
 
 const STREAMER_ONLINE_MS = 30_000;
+/** Channel logos: FFmpeg scales them down, so this only keeps uploads sensible. */
+const LOGO_MAX_BYTES = 5 * 1024 * 1024;
+/** Base64 is a third bigger, plus the rest of the JSON. */
+const LOGO_BODY_BYTES = Math.ceil((LOGO_MAX_BYTES * 4) / 3) + 4096;
 const SEARCH_LIMIT = 200;
 const BULK_LIMIT = 5_000;
 /** The file list is read again when older than this. */
@@ -40,6 +52,14 @@ const Bodies = {
   settings: z.object({
     voteSkipRatio: z.number().gt(0).max(1).nullable().optional(),
     reportSkipsPerHour: z.int().min(0).max(100).nullable().optional(),
+  }),
+  /** name null = the whole library. */
+  logo: z.object({ name: z.string().nullable(), png: z.base64().max(LOGO_BODY_BYTES) }),
+  logoName: z.object({ name: z.string().nullable() }),
+  commercials: z.object({
+    on: z.boolean().optional(),
+    /** null goes back to the default folder. */
+    folder: z.string().max(1000).nullable().optional(),
   }),
 };
 
@@ -91,6 +111,28 @@ export function adminRoutes(d: AdminDeps): Record<string, PortalHandler> {
     if (missing !== undefined) throw new HttpError(400, `Not in the library: ${missing}`);
     return paths;
   };
+  /**
+   * Reads the commercials folder now, so the next break can use it and the
+   * Control Panel can say what it found. The streamer reads it too, so a
+   * portal that can't see the media folder just waits for that.
+   */
+  const scanCommercials = async () => {
+    if (!d.library || !commercialsOn(store)) return;
+    try {
+      store.setCommercials(await d.library.scanFolder(commercialsFolder(store)));
+    } catch (error) {
+      log.warn({ err: error }, "control panel: could not read the commercials folder");
+      throw new HttpError(400, `Saved, but the folder "${commercialsFolder(store)}" can't be read. Check its name.`);
+    }
+  };
+  const commercialSettings = () => ({
+    on: commercialsOn(store),
+    folder: commercialsFolder(store),
+    defaultFolder: DEFAULT_COMMERCIALS_FOLDER,
+    count: store.commercialCount(),
+    /** The portal can read the folder itself; otherwise the count comes from the streamer's last read. */
+    checked: d.library !== undefined,
+  });
   const playlist = (name: string) => {
     const p = store.playlistInfo().find((x) => x.name.toLowerCase() === name.trim().toLowerCase());
     if (!p) throw new HttpError(404, "No playlist by that name.");
@@ -117,6 +159,7 @@ export function adminRoutes(d: AdminDeps): Record<string, PortalHandler> {
           reportSkipsPerHour: reportSkipsPerHour(store),
           reportSkipsPerHourDefault: DEFAULT_REPORT_SKIPS,
         },
+        commercials: commercialSettings(),
         canSearch: d.library !== undefined,
       };
     },
@@ -126,7 +169,7 @@ export function adminRoutes(d: AdminDeps): Record<string, PortalHandler> {
       if (action === "skip") {
         const p = store.player();
         if (p.path === null) throw new HttpError(409, "Nothing is playing.");
-        if (store.advance(p.playId, "skipped")) d.messenger.lobbyNotice(`${viewer.name} skipped ${title(p.path)}.`);
+        if (store.advance(p.playId, "skipped")) d.messenger.lobbyNotice(`${viewer.name} skipped ${shownTitle({ ...p, path: p.path })}.`);
       } else store.setPaused(action === "pause");
       did(viewer, action);
       return { ok: true };
@@ -203,10 +246,51 @@ export function adminRoutes(d: AdminDeps): Record<string, PortalHandler> {
       return { added: paths.length };
     },
 
-    "GET /api/admin/playlists": () => ({
-      active: store.player().playlist,
-      playlists: store.playlistInfo().map((p) => ({ name: p.name, size: p.size, folder: p.folder })),
-    }),
+    "GET /api/admin/playlists": () => {
+      const logos = store.channelLogoTimes();
+      return {
+        active: store.player().playlist,
+        playlists: store.playlistInfo().map((p) => ({ name: p.name, size: p.size, folder: p.folder, logo: logos.has(p.name.toLowerCase()) })),
+        libraryLogo: logos.has(""),
+      };
+    },
+
+    /** The logo itself, as a data URL for the preview. No name = the whole library. */
+    "GET /api/admin/logo": ({ url }) => {
+      const name = url.searchParams.get("name");
+      const channel = name === null ? null : playlist(name).name;
+      const logo = store.channelLogo(channel);
+      if (!logo) throw new HttpError(404, "This channel has no logo.");
+      const { width, height } = checkPng(logo.png);
+      return { src: `data:image/png;base64,${logo.png.toString("base64")}`, width, height, updatedAt: logo.updatedAt };
+    },
+
+    "POST /api/admin/logo": async ({ req, viewer }) => {
+      const input = parse(Bodies.logo, await readJson(req, LOGO_BODY_BYTES));
+      const channel = input.name === null ? null : playlist(input.name).name;
+      const png = Buffer.from(input.png, "base64");
+      if (png.length > LOGO_MAX_BYTES) throw new HttpError(413, "The logo must be under 5 MB.");
+      let info;
+      try {
+        info = checkPng(png);
+      } catch (error) {
+        throw new HttpError(400, (error as Error).message);
+      }
+      if (info.width < 300 && info.height < 150) {
+        throw new HttpError(400, `The logo is ${info.width} × ${info.height}. Use at least 300 px wide or 150 px tall, or it looks blurry.`);
+      }
+      store.setChannelLogo(channel, png, d.now());
+      did(viewer, "logo", { channel: channel ?? "(whole library)", width: info.width, height: info.height, bytes: png.length });
+      return { ...info, showsFrom: "the next show" };
+    },
+
+    "POST /api/admin/logo/remove": async ({ req, viewer }) => {
+      const { name } = await body(Bodies.logoName, req);
+      const channel = name === null ? null : playlist(name).name;
+      if (!store.removeChannelLogo(channel)) throw new HttpError(404, "This channel has no logo.");
+      did(viewer, "logo removed", { channel: channel ?? "(whole library)" });
+      return { ok: true };
+    },
 
     "GET /api/admin/playlist": ({ url }) => {
       const p = playlist(url.searchParams.get("name") ?? "");
@@ -296,6 +380,27 @@ export function adminRoutes(d: AdminDeps): Record<string, PortalHandler> {
     },
 
     "GET /api/admin/audit": () => store.adminLog(200),
+
+    "POST /api/admin/commercials": async ({ req, viewer }) => {
+      const input = await body(Bodies.commercials, req);
+      if (input.folder !== undefined) {
+        const folder = input.folder === null ? null : cleanFolder(input.folder);
+        if (input.folder !== null && folder === null) {
+          throw new HttpError(400, "Give a folder inside the media folder, such as Commercials.");
+        }
+        const before = commercialsFolder(store);
+        store.setLiveSetting("commercialsFolder", folder);
+        // The old folder's commercials must not play while the new one is read.
+        if (commercialsFolder(store) !== before) store.setCommercials([]);
+        did(viewer, "setting", { key: "commercialsFolder", value: folder });
+      }
+      if (input.on !== undefined) {
+        store.setLiveSetting("commercialsOn", input.on);
+        did(viewer, "setting", { key: "commercialsOn", value: input.on });
+      }
+      await scanCommercials();
+      return commercialSettings();
+    },
 
     "POST /api/admin/settings": async ({ req, viewer }) => {
       const input = await body(Bodies.settings, req);

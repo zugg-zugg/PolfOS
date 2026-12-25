@@ -6,6 +6,7 @@ import { createLog } from "../core/log.ts";
 import { Store } from "../core/store.ts";
 import { connectDelay } from "./failures.ts";
 import { probe } from "./ffmpeg.ts";
+import { ChannelLogos } from "./logo.ts";
 import { Player } from "./player.ts";
 import { RelayOutput } from "./relay-output.ts";
 
@@ -16,6 +17,14 @@ const STABLE_MS = 5 * 60_000;
  * and so a new token, starts after every lost connection.
  */
 const PUBLISH_TOKEN_TTL_S = 30 * 24 * 3600;
+/**
+ * How long the relay waits for a lost packet to be sent again, in microseconds.
+ * SRT's default of 120 ms is barely one round trip to the VPS (about 110 ms), so
+ * almost every resent packet came too late and was dropped (about 5 % of the
+ * stream), and viewers saw stutter. 1 second leaves room for several tries and
+ * only adds 1 second of delay to a 24/7 channel.
+ */
+const SRT_LATENCY_US = 1_000_000;
 
 const log = createLog("streamer");
 beat(true, "starting");
@@ -33,7 +42,7 @@ const relay = relayUrl(env("RELAY_SRT_URL"));
 const key = loadSigningKey(env("SIGNING_KEY_FILE", "/data/portal-signing-key.pem"));
 const token = relayToken(key, "streamer", [{ action: "publish", path: STREAM_PATH }], PUBLISH_TOKEN_TTL_S);
 // MediaMTX takes the token as the password in the stream ID.
-relay.search = `streamid=publish:${STREAM_PATH}:streamer:${token}&pkt_size=1316`;
+relay.search = `streamid=publish:${STREAM_PATH}:streamer:${token}&pkt_size=1316&latency=${SRT_LATENCY_US}`;
 const store = new Store(databaseFile());
 const output = new RelayOutput(settings, log, { destination: relay.toString(), secret: token });
 
@@ -70,8 +79,10 @@ setTimeout(() => store.setCrashes(0), STABLE_MS).unref();
 
 let reported = 0;
 let lastStatus = "";
+const logos = new ChannelLogos({ store, log, probe });
 const player = new Player({
   store,
+  logo: (channel) => logos.forChannel(channel),
   library: new Library(mediaDir(), () => store.libraryRoots()),
   output,
   log,

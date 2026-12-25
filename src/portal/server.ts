@@ -5,6 +5,7 @@ import { createServer as createHttpsServer } from "node:https";
 import { extname, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { ACCESS, definitions } from "../bot/commands.ts";
+import { COMMERCIAL_TITLE, commercialsOn, shownTitle } from "../core/commercials.ts";
 import type { Settings } from "../core/config.ts";
 import { reportSkipsPerHour, voteRatio } from "../core/live-settings.ts";
 import { relayToken, type SigningKey, STREAM_PATH } from "../core/jwt.ts";
@@ -16,13 +17,16 @@ import { type Client, clientOf, hostAllowed, NO_SECURITY, type Security } from "
 import type { Discord } from "./discord.ts";
 import type { Casino } from "../casino/casino.ts";
 import { adminRoutes } from "./admin.ts";
+import { buildGuide, DEFAULT_BREAK_SECONDS } from "./guide.ts";
 import { casinoRoutes } from "./casino-routes.ts";
 import type { BlackjackGame } from "../casino/blackjack-game.ts";
 import type { MinesGame } from "../casino/mines-game.ts";
 import type { HiloGame } from "../casino/hilo-game.ts";
 import { blackjackRoutes } from "./blackjack-routes.ts";
+import type { BackshotChat } from "../casino/backshot-chat.ts";
 import type { BackshotGame } from "../casino/backshot-game.ts";
 import type { BackshotStats } from "../casino/backshot-stats.ts";
+import type { BackshotTournaments } from "../casino/backshot-tournament.ts";
 import { type BackshotStreams, backshotRoutes } from "./backshot-routes.ts";
 import { type BustinDeps, bustinPublic, bustinRoutes } from "./bustin-routes.ts";
 import { minesRoutes } from "./mines-routes.ts";
@@ -59,7 +63,7 @@ export interface PortalDeps {
   /** Bustin.tv. Absent: its routes don't exist. */
   bustin?: BustinDeps;
   /** Backshot Billiards, on the same casino books. Absent: its routes don't exist. */
-  backshot?: { game: BackshotGame; stats: BackshotStats; streams: BackshotStreams };
+  backshot?: { game: BackshotGame; stats: BackshotStats; streams: BackshotStreams; chat: BackshotChat; tournaments: BackshotTournaments };
   /** The media library, so admins can find videos to add. */
   library?: Library;
   now?: () => number;
@@ -73,6 +77,9 @@ export const STREAM_TOKEN_TTL_S = 3600;
 const STATE_COOKIE = "pwtv_state";
 const STATE_MAX_AGE_S = 600;
 const UP_NEXT = 5;
+/** The TV Guide looks this far ahead. */
+const GUIDE_HOURS = 3;
+const GUIDE_MAX = 40;
 const STREAMER_ONLINE_MS = 30_000;
 const LOGINS_PER_WINDOW = 30;
 const LOGIN_WINDOW_MS = 10 * 60_000;
@@ -116,6 +123,7 @@ const Bodies = {
   away: z.object({ message: z.string().max(AWAY_MAX * 2).nullable() }),
   invisible: z.object({ invisible: z.boolean() }),
   lobby: z.object({ body: z.string().max(MESSAGE_MAX * 2) }),
+  channel: z.object({ name: z.string().max(200).nullable() }),
   report: z.object({
     reason: z.enum(REPORT_REASONS),
     detail: z.string().max(REPORT_DETAIL_MAX * 2).optional(),
@@ -124,6 +132,11 @@ const Bodies = {
 const CONVERSATION_PAGE = 50;
 const LOBBY_PAGE = 50;
 const REPORT_WINDOW_MS = 3600_000;
+/**
+ * Anyone may change the channel, and it changes for everyone, so one change a
+ * minute stops two people flipping it back and forth.
+ */
+export const CHANNEL_COOLDOWN_MS = 60_000;
 /** Checks this often for a new video, to announce it in the lobby. */
 const ANNOUNCE_MS = 2_000;
 /** Returned by a handler that has taken over the response, such as an event stream. */
@@ -172,6 +185,8 @@ export function createPortalServer(deps: PortalDeps): Server {
   };
 
   const help = helpText();
+  /** When anyone last changed the channel. In memory: a restart only clears the cooldown. */
+  let channelChangedAt = -Infinity;
   const messenger = new Messenger({ store, viewers, log, now });
 
   function nowPlaying(viewer: Viewer) {
@@ -182,16 +197,24 @@ export function createPortalServer(deps: PortalDeps): Server {
     const votes = store.votes();
     const count = tally(votes, watching, voteRatio(store, deps.settings));
     return {
-      title: p.path === null ? null : title(p.path),
+      title: p.path === null ? null : shownTitle({ ...p, path: p.path }),
+      commercial: p.commercial,
       position: p.position,
       duration: p.duration,
       paused: p.paused,
       playlist: p.playlist,
-      upNext: store.queue().slice(0, UP_NEXT).map((q) => title(q.path)),
+      upNext: upNext(p),
       online: t - streamer.seenAt < STREAMER_ONLINE_MS,
       viewers: watching.length,
       votes: { votes: count.votes, needed: count.needed, mine: votes.some((v) => v.id === viewer.userId) },
     };
+  }
+
+  /** What's queued, with the break that comes first when this is a show. */
+  function upNext(p: ReturnType<Store["player"]>): string[] {
+    const shows = store.queue().slice(0, UP_NEXT).map((q) => title(q.path));
+    const breakNext = p.path !== null && !p.commercial && commercialsOn(store) && store.commercialCount() > 0;
+    return breakNext ? [COMMERCIAL_TITLE, ...shows].slice(0, UP_NEXT) : shows;
   }
 
   type Handler = PortalHandler;
@@ -215,6 +238,28 @@ export function createPortalServer(deps: PortalDeps): Server {
 
     "GET /api/now": ({ viewer }) => nowPlaying(viewer),
 
+    "GET /api/guide": () => {
+      const t = now();
+      const p = store.player();
+      const queue = store.queue().slice(0, GUIDE_MAX).map((q) => q.path);
+      return {
+        channel: p.playlist,
+        paused: p.paused,
+        online: t - store.streamer().seenAt < STREAMER_ONLINE_MS,
+        now: t,
+        entries: buildGuide({
+          player: p,
+          queue,
+          durations: store.durations(p.path === null ? queue : [p.path, ...queue]),
+          breaks: commercialsOn(store) && store.commercialCount() > 0,
+          breakSeconds: store.averageCommercialSeconds() ?? DEFAULT_BREAK_SECONDS,
+          now: t,
+          horizonMs: GUIDE_HOURS * 3600_000,
+          maxEntries: GUIDE_MAX,
+        }),
+      };
+    },
+
     "GET /api/help": () => help,
 
     "POST /api/watching": async ({ req, viewer }) => {
@@ -235,7 +280,7 @@ export function createPortalServer(deps: PortalDeps): Server {
       const result = tally(votes, audience(store, t), voteRatio(store, deps.settings));
       log.info({ source: "portal", user: viewer.userId, name: viewer.name, ...result }, "portal: vote to skip");
       if (result.passed && store.advance(p.playId, "vote")) {
-        messenger.lobbyNotice(`Vote passed: skipped ${title(p.path)}.`);
+        messenger.lobbyNotice(`Vote passed: skipped ${shownTitle({ ...p, path: p.path })}.`);
       }
       return result;
     },
@@ -254,8 +299,34 @@ export function createPortalServer(deps: PortalDeps): Server {
       log.info({ source: "portal", user: viewer.userId, name: viewer.name, path: p.path, reason: full, skipped: skips }, "portal: report");
       if (!skips) return { skipped: false, limit };
       store.flag(p.path, "user", full, viewer.userId);
-      if (store.advance(p.playId, "reported")) messenger.lobbyNotice(`${viewer.name} reported ${title(p.path)} (${reason}), so it was skipped.`);
+      if (store.advance(p.playId, "reported")) messenger.lobbyNotice(`${viewer.name} reported ${shownTitle({ ...p, path: p.path })} (${reason}), so it was skipped.`);
       return { skipped: true, limit };
+    },
+
+    // ---- channels: each playlist is a channel, and the whole library is one more ----
+
+    "GET /api/channels": () => ({
+      active: store.player().playlist,
+      channels: store.playlistInfo().filter((p) => p.size > 0).map((p) => ({ name: p.name, size: p.size })),
+    }),
+
+    "POST /api/channel": async ({ req, viewer }) => {
+      const { name } = parse(Bodies.channel, await readJson(req));
+      const t = now();
+      const wait = channelChangedAt + CHANNEL_COOLDOWN_MS - t;
+      if (wait > 0) throw new HttpError(429, `The channel just changed. Try again in ${Math.ceil(wait / 1000)} seconds.`);
+      const found = name === null ? null : store.playlistInfo().find((p) => p.name.toLowerCase() === name.trim().toLowerCase());
+      if (found === undefined || (found !== null && found.size === 0)) throw new HttpError(404, "No channel by that name.");
+      const playlist = found?.name ?? null;
+      if (playlist === store.player().playlist) throw new HttpError(409, "You're already on that channel.");
+      store.loadPlaylist(playlist);
+      channelChangedAt = t;
+      // Switch now, not when this video ends. The new channel's first video comes on next.
+      const p = store.player();
+      if (p.path !== null) store.advance(p.playId, "replaced");
+      log.info({ source: "portal", user: viewer.userId, name: viewer.name, playlist }, "portal: channel change");
+      messenger.lobbyNotice(`${viewer.name} changed the channel to ${playlist ?? "Shuffle (the whole library)"}.`);
+      return { active: playlist };
     },
 
     // ---- the lobby chat room ----
@@ -307,7 +378,7 @@ export function createPortalServer(deps: PortalDeps): Server {
     ...(deps.hilo ? hiloRoutes({ hilo: deps.hilo, store, now }) : {}),
     ...(deps.blackjack ? blackjackRoutes({ blackjack: deps.blackjack, store, now }) : {}),
     ...(deps.backshot
-      ? backshotRoutes({ backshot: deps.backshot.game, stats: deps.backshot.stats, streams: deps.backshot.streams, store, headers, now, streaming: STREAMING })
+      ? backshotRoutes({ backshot: deps.backshot.game, stats: deps.backshot.stats, streams: deps.backshot.streams, chat: deps.backshot.chat, tournaments: deps.backshot.tournaments, store, headers, now, streaming: STREAMING })
       : {}),
     ...(deps.bustin ? bustinRoutes({ ...deps.bustin, key, store, messenger, streamUrl: deps.streamUrl, headers, now, streaming: STREAMING }) : {}),
     ...adminRoutes({ store, settings: deps.settings, log, now, logDir: deps.logDir, messenger, library: deps.library }),
@@ -436,7 +507,8 @@ export function createPortalServer(deps: PortalDeps): Server {
     const p = store.player();
     if (p.playId === announced) return;
     announced = p.playId;
-    if (p.path !== null) messenger.lobbyNotice(`Now playing: ${title(p.path)}`);
+    // Commercials aren't announced: the room would fill with ad names.
+    if (p.path !== null && !p.commercial) messenger.lobbyNotice(`Now playing: ${title(p.path)}`);
   }, ANNOUNCE_MS);
   announcer.unref();
   server.on("close", () => {

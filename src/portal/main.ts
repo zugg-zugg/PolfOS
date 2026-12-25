@@ -8,8 +8,10 @@ import { Store } from "../core/store.ts";
 import { Casino } from "../casino/casino.ts";
 import { CasinoStore } from "../casino/store.ts";
 import { BlackjackGame } from "../casino/blackjack-game.ts";
+import { BackshotChat } from "../casino/backshot-chat.ts";
 import { BackshotGame } from "../casino/backshot-game.ts";
 import { BackshotStats } from "../casino/backshot-stats.ts";
+import { BackshotTournaments } from "../casino/backshot-tournament.ts";
 import { MinesGame } from "../casino/mines-game.ts";
 import { HiloGame } from "../casino/hilo-game.ts";
 import { securityFromEnv } from "../web/security.ts";
@@ -122,7 +124,14 @@ const money = new BustinMoney({ bustin, casinoStore });
 const backshotStats = new BackshotStats({ store: casinoStore });
 const backshot = new BackshotGame({ store: casinoStore, casino, stats: backshotStats, log });
 backshot.startClock();
-const backshotStreams = new BackshotStreams(backshot, async (cookie) => (await viewers.check(cookie)) !== undefined);
+const backshotChat = new BackshotChat({ store: casinoStore, game: backshot, log });
+backshotChat.start();
+const backshotTournaments = new BackshotTournaments({ store: casinoStore, casino, game: backshot, stats: backshotStats, log });
+backshotTournaments.startClock();
+const backshotStreams = new BackshotStreams(backshot, async (cookie) => (await viewers.check(cookie)) !== undefined, {
+  rating: (userId) => backshotStats.stats(userId).rating,
+  hidden: (userId) => store.isInvisible(userId),
+});
 const chat = new BustinChat({ bustin, money, log, recheck: async (cookie) => (await viewers.check(cookie)) !== undefined });
 const emotes = new BustinEmotes({ bustin, money, dir: env("BUSTIN_EMOTE_DIR", "/data/bustin/emotes") });
 chat.setEmotes(emotes.lookup);
@@ -144,7 +153,7 @@ const server = createPortalServer({
   hilo,
   blackjack,
   bustin: { bustin, money, chat, emotes, rtmpUrl: c.rtmpUrl },
-  backshot: { game: backshot, stats: backshotStats, streams: backshotStreams },
+  backshot: { game: backshot, stats: backshotStats, streams: backshotStreams, chat: backshotChat, tournaments: backshotTournaments },
   // Read-only, and only listed: the Control Panel searches it to build playlists.
   library: existsSync(mediaDir()) ? new Library(mediaDir(), () => store.libraryRoots()) : undefined,
 });

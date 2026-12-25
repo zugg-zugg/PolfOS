@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { test } from "node:test";
 import { pino } from "pino";
-import { BALL_HOLD, BackshotGame, type DumpFlag, type TableEvent, firstBreaker, holdFor, payouts, rackFloats, xpFor } from "../src/casino/backshot-game.ts";
+import { AIM_EVERY_MS, BALL_HOLD, BackshotGame, type DumpFlag, type TableEvent, firstBreaker, holdFor, payouts, rackFloats, xpFor } from "../src/casino/backshot-game.ts";
 import { type BallSpot, HEAD_STRING_X, POCKETS, type Shot, rack } from "../src/casino/backshot-physics.ts";
 import type { RackState } from "../src/casino/backshot-rules.ts";
 import { BackshotStats } from "../src/casino/backshot-stats.ts";
 import { Casino, CasinoError } from "../src/casino/casino.ts";
 import { hashSeed } from "../src/casino/fair.ts";
+import { BackshotStreams } from "../src/portal/backshot-routes.ts";
+import type { Viewer } from "../src/portal/viewers.ts";
 import { CasinoStore } from "../src/casino/store.ts";
 
 const ADMIN = "admin";
@@ -137,6 +140,24 @@ test("only the shooter can place and shoot; every action is logged", () => {
   const log = s.game.log(m.id);
   assert.deepEqual(log.map((l) => l.kind), ["place", "shot"]);
   assert.deepEqual(log[0]!.input, { x: HEAD_STRING_X - 0.05, y: 0.05 });
+});
+
+test("the shooter's cue goes out to the table, no more than every 50 ms, and isn't stored", () => {
+  const s = setup();
+  const m = started(s);
+  const shooter = m.breaker === 0 ? "a" : "b";
+  const waiting = shooter === "a" ? "b" : "a";
+  const aims = () => s.events.filter(([id, e]) => id === m.id && e.type === "aim").map(([, e]) => e);
+  assert.equal(s.game.aim(shooter, m.id, 0.5, 0.3), true);
+  assert.deepEqual(aims(), [{ type: "aim", seat: m.breaker, angle: 0.5, power: 0.3 }]);
+  s.now.t += AIM_EVERY_MS - 1;
+  assert.equal(s.game.aim(shooter, m.id, 0.6, 0.4), false, "too soon: dropped");
+  s.now.t += 1;
+  assert.equal(s.game.aim(shooter, m.id, 0.7, 0.5), true);
+  assert.equal(aims().length, 2);
+  assert.throws(() => s.game.aim(waiting, m.id, 0, 0), status(409), "not their turn");
+  assert.throws(() => s.game.aim("c", m.id, 0, 0), status(403), "spectators can't");
+  assert.deepEqual(s.game.log(m.id), [], "aiming isn't a logged action");
 });
 
 test("potting the 8 in the called pocket wins the pot and reveals the seed", () => {
@@ -380,3 +401,36 @@ test("a table nobody joins closes after 30 minutes and hands the stake back", ()
   s.books();
 });
 
+
+test("each match stream hears who is at the table: players first, spectators by name, invisible ones left out", () => {
+  const s = setup();
+  const m = started(s);
+  const streams = new BackshotStreams(s.game, undefined, {
+    rating: (userId) => (userId === "a" ? 1040 : 1000),
+    hidden: (userId) => userId === "ghost",
+  });
+  /** A fake browser: what it was sent, and a way to close it. */
+  const open = (userId: string, name: string) => {
+    const sent: string[] = [];
+    const on: Record<string, () => void> = {};
+    const res = { writeHead() {}, write: (c: string) => sent.push(c), on: (ev: string, fn: () => void) => { on[ev] = fn; }, end() {} };
+    const viewer = { session: `s-${userId}`, userId, name, avatar: null, watchingAt: null, admin: false, nitro: false } as unknown as Viewer;
+    assert.ok(streams.connect(viewer, m.id, { headers: {} } as IncomingMessage, res as unknown as ServerResponse, {}));
+    const crowd = () => {
+      const last = sent.filter((c) => c.startsWith("event: crowd")).at(-1)!;
+      return (JSON.parse(last.split("data: ")[1]!) as { people: { name: string; rating: number; seat: number | null }[] }).people;
+    };
+    return { crowd, close: () => on.close!() };
+  };
+  const a = open("a", "Alice");
+  open("b", "Bob");
+  open("ghost", "Ghost");
+  const zed = open("zed", "Zed");
+  open("dee", "Dee");
+  const seatA = m.players[0]!.userId === "a" ? 0 : 1;
+  assert.deepEqual(a.crowd().map((p) => p.name), seatA === 0 ? ["Alice", "Bob", "Dee", "Zed"] : ["Bob", "Alice", "Dee", "Zed"]);
+  assert.equal(a.crowd().find((p) => p.name === "Alice")!.rating, 1040);
+  assert.equal(a.crowd().find((p) => p.name === "Dee")!.seat, null);
+  zed.close();
+  assert.deepEqual(a.crowd().map((p) => p.name).includes("Zed"), false, "leaving updates the list");
+});

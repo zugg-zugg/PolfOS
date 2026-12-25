@@ -16,12 +16,14 @@ import { createCasinoLobby, createFairness, createHistory, createPlinkko, startS
 import { createMines } from "./mines.js";
 import { createHilo } from "./hilo.js";
 import { createDice } from "./dice.js";
+import { createBackshot } from "./backshot.js";
 import { createKeno } from "./keno.js";
 import { createBayou, createFreeSpinAd } from "./bayou.js";
 import { createBlackjack } from "./blackjack.js";
 import { Snow } from "./snow.js";
 import * as sound from "./sounds.js";
 import { createTv } from "./tv.js";
+import { createGuide } from "./guide.js";
 import { BUSTIN_HOME, createNavigator, WIKI_HOME } from "./navigator.js";
 
 const root = document.getElementById("root");
@@ -252,6 +254,13 @@ const APPS = {
     pad: false,
     create: () => createTv({ logo: () => logo(), onSignedOut: () => signedOut() }),
   },
+  guide: {
+    title: "PolfwackTV Guide",
+    icon: () => h("img", { src: "/img/guide.svg", alt: "" }),
+    size: [560, 520],
+    pad: false,
+    create: () => createGuide({ onSignedOut: () => signedOut() }),
+  },
   help: {
     title: "Help and Commands",
     icon: () => h("img", { src: "/img/help.svg", alt: "" }),
@@ -344,6 +353,14 @@ const APPS = {
     pad: false,
     create: () => createDice({ os, onSignedOut: () => signedOut() }),
   },
+  backshot: {
+    title: "Backshot Billiards — Polfwack Casino",
+    icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
+    casino: true,
+    size: [900, 880],
+    pad: false,
+    create: () => createBackshot({ os, onSignedOut: () => signedOut() }),
+  },
   "casino-fair": {
     title: "Provably Fair — Polfwack Casino",
     icon: () => h("img", { src: "/img/casino.svg", alt: "" }),
@@ -392,7 +409,7 @@ function showDesktop(user) {
       for (const i of desktop.querySelectorAll(".icon")) i.classList.remove("selected");
     }
   } },
-    h("div", { class: "icons" }, iconTv, iconIm, desktopIcon("casino", h("img", { src: "/img/casino.svg", alt: "" }), "Polfwack Casino"),
+    h("div", { class: "icons" }, iconTv, desktopIcon("guide", h("img", { src: "/img/guide.svg", alt: "" }), "TV Guide"), iconIm, desktopIcon("casino", h("img", { src: "/img/casino.svg", alt: "" }), "Polfwack Casino"),
       desktopIcon("bustin", h("img", { src: "/img/bustin/icon.svg", alt: "" }), "Bustin.tv"), iconBook, iconHelp,
       // Only for the admin role. The server refuses everyone else anyway.
       me.admin ? desktopIcon("admin", h("img", { src: "/img/control-panel.svg", alt: "" }), "Control Panel") : null),
@@ -706,6 +723,7 @@ function toggleStart() {
     h("div", { class: "menu-cols" },
       h("div", { class: "menu-col" },
         item(logo(), "PolfwackTV", "Watch the stream", () => openApp("tv")),
+        item(icon("/img/guide.svg"), "TV Guide", "What's on now and next", () => openApp("guide")),
         item(icon("/img/im.svg"), "Instant Messenger", "Chat with other viewers", () => openApp("im")),
         item(icon("/img/bustin/icon.svg"), "Bustin.tv", "Watch and stream live", () => openApp("bustin")),
         item(icon("/img/dummies-book.svg"), "Casino for Dummies", "Every casino command", () => openApp("wiki")),

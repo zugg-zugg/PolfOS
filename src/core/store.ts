@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import { commercialsFolder, commercialsOn, inCommercials } from "./commercials.ts";
 import { inFolder } from "./library.ts";
 
 /**
@@ -19,6 +20,8 @@ export interface PlayerState {
   paused: boolean;
   /** Playlist that refills the queue. null = the whole library, shuffled. */
   playlist: string | null;
+  /** The current item is a commercial break, not a show. */
+  commercial: boolean;
 }
 
 export interface QueueItem {
@@ -256,6 +259,20 @@ CREATE TABLE live_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 ALTER TABLE portal_sessions ADD COLUMN nitro INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE portal_sessions ADD COLUMN booster INTEGER NOT NULL DEFAULT 0;
 `,
+  // 8: commercial breaks; "played" marks the ones already used this round
+  `
+ALTER TABLE player ADD COLUMN commercial INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE history ADD COLUMN commercial INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE commercials (path TEXT PRIMARY KEY, played INTEGER NOT NULL DEFAULT 0);
+`,
+  // 9: each file's length, measured by the streamer, for the TV Guide's times
+  `
+CREATE TABLE durations (path TEXT PRIMARY KEY, seconds REAL NOT NULL, measured_at INTEGER NOT NULL);
+`,
+  // 10: a logo per channel, drawn on the picture. Channel '' is the whole library.
+  `
+CREATE TABLE channel_logos (channel TEXT PRIMARY KEY COLLATE NOCASE, png BLOB NOT NULL, updated_at INTEGER NOT NULL);
+`,
 ];
 
 export interface Vote {
@@ -371,16 +388,20 @@ export class Store {
   // ---- player ----
 
   player(): PlayerState {
-    const [row] = this.#all<Omit<PlayerState, "paused"> & { paused: number }>(
-      "SELECT play_id AS playId, path, position, duration, paused, playlist FROM player",
+    const [row] = this.#all<Omit<PlayerState, "paused" | "commercial"> & { paused: number; commercial: number }>(
+      "SELECT play_id AS playId, path, position, duration, paused, playlist, commercial FROM player",
     );
-    return { ...row!, paused: row!.paused === 1 };
+    return { ...row!, paused: row!.paused === 1, commercial: row!.commercial === 1 };
   }
 
   /**
    * Moves on to the next queued item, if `playId` is still the current one.
    * Returns false if something else already moved on. `how` is recorded in the
    * history as the way the current video ended.
+   *
+   * With commercial breaks on, a show that ends is followed by a commercial
+   * before the next queued item. Deciding it here, in the same transaction,
+   * means two breaks can never stack up, however the show ended.
    */
   advance(playId: number, how: EndReason = "skipped"): boolean {
     return this.#tx(() => {
@@ -398,25 +419,88 @@ export class Store {
           playId,
         );
       }
-      const [next] = this.#all<{ id: number; path: string }>(
-        "SELECT id, path FROM queue ORDER BY auto, pos LIMIT 1",
-      );
-      if (next) this.#run("DELETE FROM queue WHERE id = ?", next.id);
+      const ad = this.#breakAfter(now, how) ? this.#pickCommercial() : undefined;
+      let path = ad ?? null;
+      if (ad === undefined) {
+        const [next] = this.#all<{ id: number; path: string }>(
+          "SELECT id, path FROM queue ORDER BY auto, pos LIMIT 1",
+        );
+        if (next) this.#run("DELETE FROM queue WHERE id = ?", next.id);
+        path = next?.path ?? null;
+      }
+      const commercial = ad === undefined ? 0 : 1;
       this.#run("DELETE FROM votes");
       this.#run(
-        "UPDATE player SET play_id = play_id + 1, path = ?, position = 0, duration = NULL",
-        next?.path ?? null,
+        "UPDATE player SET play_id = play_id + 1, path = ?, position = 0, duration = NULL, commercial = ?",
+        path,
+        commercial,
       );
-      if (next) {
+      if (path !== null) {
         this.#run(
-          "INSERT INTO history (play_id, path, started_at) VALUES (?, ?, ?)",
+          "INSERT INTO history (play_id, path, started_at, commercial) VALUES (?, ?, ?, ?)",
           playId + 1,
-          next.path,
+          path,
           at,
+          commercial,
         );
       }
       return true;
     });
+  }
+
+  /**
+   * A break follows every show that ends, whether it finished, was voted off,
+   * skipped or reported. Not after a commercial, not when an admin plays
+   * something now or changes the channel ("replaced": that should be
+   * immediate), and not after a file that failed, so a run of broken files
+   * can't turn into a run of commercials.
+   */
+  #breakAfter(now: PlayerState, how: EndReason): boolean {
+    if (now.path === null || now.commercial || how === "replaced" || how === "failed") return false;
+    return commercialsOn(this);
+  }
+
+  /**
+   * A random commercial not yet played this round, so none repeats until all
+   * have played. A new round doesn't start with the one that just played,
+   * unless it is the only one.
+   */
+  #pickCommercial(): string | undefined {
+    const pick = (not: string | null = null) =>
+      this.#all<{ path: string }>(
+        `SELECT path FROM commercials WHERE played = 0 AND path IS NOT ?
+         AND path NOT IN (SELECT path FROM flags WHERE blocked = 1)
+         ORDER BY random() LIMIT 1`,
+        not,
+      )[0]?.path;
+    let path = pick();
+    if (path === undefined) {
+      // A new round. The last one played waits, unless it is the only one.
+      this.#run("UPDATE commercials SET played = 0");
+      const last = this.#all<{ path: string }>(
+        "SELECT path FROM history WHERE commercial = 1 ORDER BY id DESC LIMIT 1",
+      )[0]?.path;
+      path = pick(last ?? null) ?? pick();
+    }
+    if (path !== undefined) this.#run("UPDATE commercials SET played = 1 WHERE path = ?", path);
+    return path;
+  }
+
+  /** Replaces the list of commercials with what the streamer found, keeping this round's progress. */
+  setCommercials(paths: readonly string[]): void {
+    this.#tx(() => {
+      const keep = new Set(paths);
+      const gone = this.#all<{ path: string }>("SELECT path FROM commercials").filter((r) => !keep.has(r.path));
+      const remove = this.#db.prepare("DELETE FROM commercials WHERE path = ?");
+      for (const r of gone) remove.run(r.path);
+      const insert = this.#db.prepare("INSERT OR IGNORE INTO commercials (path) VALUES (?)");
+      for (const path of keep) insert.run(path);
+    });
+  }
+
+  /** How many commercials the last scan found. */
+  commercialCount(): number {
+    return this.#all<{ n: number }>("SELECT count(*) AS n FROM commercials")[0]!.n;
   }
 
   /** Plays a file immediately, replacing the current one. Returns false if it is blocked. */
@@ -505,7 +589,10 @@ export class Store {
       "SELECT coalesce(max(pos), 0) + 1 AS pos FROM queue WHERE auto = ?",
       auto,
     )[0]!.pos;
-    const allowed = paths.filter((p) => !this.isBlocked(p));
+    // Commercials only play in breaks: never added automatically as shows.
+    // Someone can still ask for one by name.
+    const folder = commercialsFolder(this);
+    const allowed = paths.filter((p) => !this.isBlocked(p) && (auto === 0 || !inCommercials(p, folder)));
     const insert = this.#db.prepare(
       "INSERT INTO queue (pos, path, added_by, auto) VALUES (?, ?, ?, ?)",
     );
@@ -590,6 +677,7 @@ export class Store {
       this.#run("INSERT INTO playlists (name, folder) VALUES (?, ?)", to, old.folder);
       this.#fillPlaylist(to, items, old.missing);
       if (active) this.#run("UPDATE player SET playlist = ?", to);
+      this.#run("UPDATE channel_logos SET channel = ? WHERE channel = ?", to, old.name);
       return true;
     });
   }
@@ -673,6 +761,7 @@ export class Store {
       if (!old) return false;
       this.#run("UPDATE player SET playlist = NULL WHERE playlist = ?", name);
       this.#run("DELETE FROM playlists WHERE name = ?", name);
+      this.#run("DELETE FROM channel_logos WHERE channel = ?", old.name);
       if (old.fileName !== null) this.#tombstone(old.name, old.fileName, old.fileMtime);
       return true;
     });
@@ -856,6 +945,69 @@ export class Store {
     return { ...row, listeners: JSON.parse(row.listeners) as string[] };
   }
 
+  // ---- channel logos: one per playlist, and one for the whole library (null) ----
+
+  setChannelLogo(channel: string | null, png: Buffer, at = Date.now()): void {
+    this.#run(
+      `INSERT INTO channel_logos VALUES (?, ?, ?)
+       ON CONFLICT (channel) DO UPDATE SET png = excluded.png, updated_at = excluded.updated_at`,
+      channel ?? "",
+      png,
+      at,
+    );
+  }
+
+  removeChannelLogo(channel: string | null): boolean {
+    return this.#run("DELETE FROM channel_logos WHERE channel = ?", channel ?? "") > 0;
+  }
+
+  channelLogo(channel: string | null): { png: Buffer; updatedAt: number } | undefined {
+    return this.#all<{ png: Buffer; updatedAt: number }>(
+      "SELECT png, updated_at AS updatedAt FROM channel_logos WHERE channel = ?",
+      channel ?? "",
+    )[0];
+  }
+
+  /** When each channel's logo last changed, by channel name ("" = the whole library). */
+  channelLogoTimes(): Map<string, number> {
+    const rows = this.#all<{ channel: string; at: number }>("SELECT channel, updated_at AS at FROM channel_logos");
+    return new Map(rows.map((r) => [r.channel.toLowerCase(), r.at]));
+  }
+
+  // ---- file lengths, for the TV Guide ----
+
+  saveDuration(path: string, seconds: number, at = Date.now()): void {
+    this.#run(
+      `INSERT INTO durations VALUES (?, ?, ?)
+       ON CONFLICT (path) DO UPDATE SET seconds = excluded.seconds, measured_at = excluded.measured_at`,
+      path,
+      seconds,
+      at,
+    );
+  }
+
+  /** Known lengths in seconds, for those of these files that have been measured. */
+  durations(paths: readonly string[]): Map<string, number> {
+    const known = new Map<string, number>();
+    const get = this.#db.prepare<[string], { seconds: number }>("SELECT seconds FROM durations WHERE path = ?");
+    for (const path of new Set(paths)) {
+      const row = get.get(path);
+      if (row) known.set(path, row.seconds);
+    }
+    return known;
+  }
+
+  /** The average length of the commercials that have been measured, or null if none have. */
+  averageCommercialSeconds(): number | null {
+    return this.#all<{ avg: number | null }>(
+      "SELECT avg(d.seconds) AS avg FROM commercials c JOIN durations d ON d.path = c.path",
+    )[0]!.avg;
+  }
+
+  commercialPaths(): string[] {
+    return this.#all<{ path: string }>("SELECT path FROM commercials ORDER BY path").map((r) => r.path);
+  }
+
   // ---- history and metrics ----
 
   /** Newest first. `before` is a history id, for paging. */
@@ -882,11 +1034,11 @@ export class Store {
     ]);
   }
 
-  /** Most played files since a time. Failed attempts don't count. */
+  /** Most played files since a time. Failed attempts and commercials don't count. */
   topPlayed(since: number, limit: number): { path: string; plays: number }[] {
     return this.#all(
       `SELECT path, count(*) AS plays FROM history
-       WHERE started_at >= ? AND (how IS NULL OR how != 'failed')
+       WHERE started_at >= ? AND (how IS NULL OR how != 'failed') AND commercial = 0
        GROUP BY path ORDER BY plays DESC, path LIMIT ?`,
       since,
       limit,

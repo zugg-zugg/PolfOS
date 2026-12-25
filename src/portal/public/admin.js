@@ -6,6 +6,7 @@ import { api, clock, fill, h } from "./lib.js";
 import { diceAdminSection } from "./dice-admin.js";
 import { hiloAdminSection } from "./hilo-admin.js";
 import { kenoAdminSection } from "./keno-admin.js";
+import { backshotAdminSection } from "./backshot-admin.js";
 import { bayouAdminSection } from "./bayou-admin.js";
 import * as sound from "./sounds.js";
 import { minesSection } from "./admin-mines.js";
@@ -13,6 +14,17 @@ import { blackjackSection } from "./admin-blackjack.js";
 import { bustinAdminTab } from "./bustin-admin.js";
 
 const POLL_MS = 5_000;
+const LOGO_MAX_BYTES = 5 * 1024 * 1024;
+
+/** A file's bytes as base64, for sending in JSON. */
+function base64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ""));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
 const LEVELS = { 30: "info", 40: "warn", 50: "error", 60: "fatal" };
 
 export function createAdmin({ onSignedOut }) {
@@ -61,6 +73,50 @@ export function createAdmin({ onSignedOut }) {
       say(error.message, true);
       sound.error();
     }
+  }
+
+  // ---- channel logos: one per playlist, and one for the whole library ----
+
+  /** A row per channel, to upload, show or remove its logo. */
+  function logoSection(list) {
+    const preview = h("div", { class: "cp-logo-preview", hidden: true });
+    const query = (name) => (name === null ? "" : `?name=${encodeURIComponent(name)}`);
+    async function showLogo(name, label) {
+      const r = await load(`/api/admin/logo${query(name)}`);
+      if (!r) return;
+      fill(preview,
+        h("div", { class: "cp-logo-stage" }, h("img", { src: r.src, alt: `Logo for ${label}` })),
+        h("small", { class: "muted" }, `${label}: ${r.width} × ${r.height}. On the picture it's a tenth of its height, bottom right, slightly see-through.`));
+      preview.hidden = false;
+    }
+    function upload(name, label) {
+      const input = h("input", { type: "file", accept: "image/png" });
+      input.addEventListener("change", async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        if (file.size > LOGO_MAX_BYTES) return say("The logo must be under 5 MB.", true);
+        let png;
+        try {
+          png = await base64(file);
+        } catch {
+          return say("Couldn't read that file.", true);
+        }
+        await act("/api/admin/logo", { name, png }, (r) =>
+          `Saved the logo for ${label}. It shows from the next show.${r.transparent ? "" : " It has no see-through background, so it shows as a box."}`);
+      });
+      input.click();
+    }
+    const row = (name, label, has) => h("li", {},
+      h("span", { class: "cp-grow" }, label, h("small", { class: "muted" }, has ? " · has a logo" : " · no logo")),
+      h("button", { class: "btn", type: "button", onclick: () => upload(name, label) }, has ? "Replace…" : "Upload…"),
+      h("button", { class: "btn", type: "button", disabled: !has, onclick: () => showLogo(name, label) }, "Show"),
+      h("button", { class: "btn", type: "button", disabled: !has, onclick: () => act("/api/admin/logo/remove", { name }, `Removed the logo for ${label}. It goes from the next show.`) }, "Remove"));
+    return h("fieldset", { class: "group" }, h("legend", {}, "Channel logos"),
+      h("div", { class: "muted" }, "Drawn in the bottom-right corner of the picture, but not during commercials. A PNG with a see-through background, at least 300 px wide or 150 px tall, under 5 MB."),
+      h("ul", { class: "cp-list" },
+        row(null, "Whole library (shuffle)", list.libraryLogo),
+        list.playlists.map((p) => row(p.name, p.name, p.logo))),
+      preview);
   }
 
   async function load(path) {
@@ -179,6 +235,7 @@ export function createAdmin({ onSignedOut }) {
             e.preventDefault();
             void act("/api/admin/playlists/create", { name: name.value, paths: [] }, `Made ${name.value}. Open it to add videos.`);
           } }, name, h("button", { class: "btn", type: "submit" }, "Create"))),
+        logoSection(list),
       );
     },
 
@@ -233,7 +290,24 @@ export function createAdmin({ onSignedOut }) {
       const ratio = h("input", { type: "number", min: 1, max: 100, step: 1, value: Math.round(s.voteSkipRatio * 100), "aria-label": "Votes needed, percent" });
       const reports = h("input", { type: "number", min: 0, max: 100, step: 1, value: s.reportSkipsPerHour, "aria-label": "Report skips per hour" });
       const save = (payload) => act("/api/admin/settings", payload, "Saved. It applies straight away.");
+      const c = o.commercials;
+      const adsOn = h("input", { type: "checkbox", checked: c.on, "aria-label": "Play commercial breaks" });
+      const adsFolder = h("input", { type: "text", value: c.folder, maxlength: 1000, "aria-label": "Commercials folder", style: "width:220px" });
+      const saveAds = (payload) => act("/api/admin/commercials", payload, (r) =>
+        !r.on ? "Saved. Commercial breaks are off."
+          : !r.checked ? "Saved. The streamer reads the folder when the next show starts."
+          : r.count === 0 ? `Saved, but "${r.folder}" has no videos yet, so breaks are skipped.`
+            : `Saved. ${r.count} commercial${r.count === 1 ? "" : "s"} found. A break follows the show on now.`);
       return h("div", {},
+        h("fieldset", { class: "group" }, h("legend", {}, "Commercial breaks"),
+          h("label", { class: "cp-setting" }, adsOn, " Play one commercial, picked at random, after every show"),
+          h("label", { class: "cp-setting" }, "Folder in the media folder: ", adsFolder),
+          h("div", { class: "muted" },
+            c.on ? `${c.count} commercial${c.count === 1 ? "" : "s"} found. None repeats until all have played.`
+              : `Default folder: ${c.defaultFolder}. Commercials never play as shows.`),
+          h("div", { class: "im-row cp-left" },
+            h("button", { class: "btn primary", type: "button", onclick: () => saveAds({ on: adsOn.checked, folder: adsFolder.value }) }, "Save"),
+            h("button", { class: "btn", type: "button", onclick: () => saveAds({ folder: null }) }, "Use default folder"))),
         h("fieldset", { class: "group" }, h("legend", {}, "Vote to skip"),
           h("label", { class: "cp-setting" }, "Share of the audience who must vote: ", ratio, " %"),
           h("div", { class: "muted" }, `config.json says ${Math.round(s.voteSkipRatioDefault * 100)} %.`),
@@ -252,7 +326,7 @@ export function createAdmin({ onSignedOut }) {
     },
 
     async casino() {
-      const [c, mines, kenoSection, blackjack, bayouSection, diceSection, hiloSection] = await Promise.all([load("/api/admin/casino"), load("/api/admin/casino/mines"), kenoAdminSection({ load, act }), load("/api/admin/casino/blackjack"), bayouAdminSection({ load, act }), diceAdminSection({ load, act }), hiloAdminSection({ load, act })]);
+      const [c, mines, kenoSection, blackjack, bayouSection, diceSection, hiloSection, backshotSection] = await Promise.all([load("/api/admin/casino"), load("/api/admin/casino/mines"), kenoAdminSection({ load, act }), load("/api/admin/casino/blackjack"), bayouAdminSection({ load, act }), diceAdminSection({ load, act }), hiloAdminSection({ load, act }), backshotAdminSection({ load, act })]);
       if (!c) return null;
       const n = (v) => Number(v).toLocaleString();
       const pct = (x) => `${(x * 100).toFixed(2)} %`;
@@ -307,6 +381,7 @@ export function createAdmin({ onSignedOut }) {
         kenoSection,
         bayouSection,
         diceSection,
+        backshotSection,
         blackjack ? blackjackSection(blackjack, act) : null,
         h("fieldset", { class: "group" }, h("legend", {}, "Daily punch card"),
           h("table", { class: "cp-table" }, h("tr", {}, days.map((_, i) => h("th", {}, `Day ${i + 1}`))), h("tr", {}, days.map((k, i) => h("td", {}, box(k, `Day ${i + 1} chips`))))),
