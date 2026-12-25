@@ -15,6 +15,14 @@ const num = (n) => Number(n).toLocaleString();
 const RAIL = 0.075;
 /** Clicks this close to a pocket's centre (metres) call that pocket. */
 const POCKET_PICK = 0.09;
+/** Pulling the cue back this far (table metres, along the cue) is full power. */
+const PULL_FULL = 0.32;
+/** Let go with less pull than this (0 to 1) and the stroke is called off, not shot. */
+const PULL_MIN = 0.02;
+/** After the arrow keys fine-tune the aim, the mouse takes it back once it moves this far (CSS px). */
+const KEY_AIM_SLACK = 24;
+/** How often this browser tells the table where its cue is (ms). */
+const SHARE_AIM_MS = 100;
 
 const FOUL_TEXT = {
   scratch: "scratched",
@@ -52,8 +60,13 @@ export function createBackshot({ os, onSignedOut }) {
   let shownShots = 0;
   let lastNote = "";
   let toldAbout = null; // the tournament match the player was last told is ready
-  let aim = { angle: 0, locked: false };
+  // `locked` is set by the arrow keys, so the mouse doesn't undo a fine-tune; `from` is where the pointer was then.
+  let aim = { angle: 0, locked: false, from: null };
+  /** The power the keyboard (Up, Down and Space) uses, 1 to 100; a stroke with the mouse sets it too. */
   let power = Number(localStorage.getItem("pc.backshot.power") ?? 50);
+  let drag = null; // a stroke being pulled back: { start (table metres), pull 0..1, x, y (client px), touch }
+  let remote = null; // the shooter's cue, for the opponent and spectators: { seat, angle, power }
+  let crowd = []; // who is at the table: [{ userId, name, rating, seat }]
   let spin = { x: 0, y: 0 };
   let called = null;
   let placing = false;
@@ -80,14 +93,16 @@ export function createBackshot({ os, onSignedOut }) {
     h("div", { class: "status" }, statusEl, h("div", {}, "Balance: ", balanceEl), h("div", {}, "Rating: ", ratingEl)));
 
   // ---- the table's parts (built once, kept across redraws) ----
-  const canvas = h("canvas", { class: "bs-canvas", tabindex: 0, "aria-label": "Pool table. Move the pointer to aim, click to lock your aim." });
+  const canvas = h("canvas", { class: "bs-canvas", tabindex: 0, "aria-label": "Pool table. Move the pointer to aim, then press and drag back to set the power, and let go to shoot." });
   const ctx = canvas.getContext("2d");
   const clockEl = h("div", { class: "led bs-clock", "aria-live": "off" }, "--");
   const plates = [h("div", { class: "bs-plate" }), h("div", { class: "bs-plate" })];
-  const powerInput = h("input", { type: "range", min: 1, max: 100, step: 1, value: power, "aria-label": "Power" });
-  const powerOut = h("b", {}, `${power} %`);
+  const meterFill = h("div", { class: "bs-meterfill" });
+  const meterOut = h("b", {}, "");
+  const meter = h("div", { class: "bs-power", role: "meter", "aria-label": "Power", "aria-valuemin": 0, "aria-valuemax": 100 },
+    h("div", { class: "bs-meter" }, meterFill, h("div", { class: "bs-ticks" })), h("span", {}, "Power"), meterOut);
   const spinCanvas = h("canvas", { class: "bs-spin", width: 128, height: 128, tabindex: 0, "aria-label": "Where the cue hits the cue ball. Click to set spin." });
-  const shootButton = h("button", { class: "go", type: "button", onclick: () => shoot() }, "Shoot");
+  const crowdList = h("div", { class: "bs-crowdlist" });
   const placeButton = h("button", { class: "btn23", type: "button", onclick: () => setPlacing(!placing) }, "Move cue ball");
   const concedeButton = h("button", { class: "btn23", type: "button", onclick: () => concede() }, "Concede");
   const hint = h("div", { class: "bs-hint" });
@@ -99,23 +114,21 @@ export function createBackshot({ os, onSignedOut }) {
   const tourneys = createTournaments({ os, onSignedOut, watch: (id) => watch(id), getInfo: () => info });
   const stakeEl = h("small");
   const stopWatchingButton = h("button", { class: "btn23", type: "button", onclick: () => leaveTable() }, "Stop watching");
+  // The table screen: players and the clock on top; spin and buttons on the left; the
+  // table; the power meter on the right; then the hint, the chat and who's at the table.
   const tableView = h("div", { class: "bs-tableview" },
     h("div", { class: "bs-top" }, plates[0], h("div", { class: "bs-mid" }, clockEl, stakeEl), plates[1]),
+    h("div", { class: "bs-side" },
+      h("div", { class: "bs-spinbox" }, spinCanvas, h("b", {}, "Spin"), h("small", {}, "Click to set, double-click to reset")),
+      h("hr"),
+      placeButton, concedeButton, stopWatchingButton,
+      h("div", { class: "bs-grow" }),
+      h("button", { class: "btn23", type: "button", onclick: () => showRules() }, "Rules"),
+      h("button", { class: "btn23", type: "button", onclick: () => leaveTable() }, "Tables")),
     board,
-    h("div", { class: "below bs-below" },
-      h("fieldset", { class: "kit" }, h("legend", {}, "Shot"),
-        h("div", { class: "row" }, "Power:", h("div", { class: "bs-flex" }, powerInput, powerOut)),
-        h("div", { class: "bs-flex" }, placeButton, concedeButton, stopWatchingButton),
-        hint),
-      h("div", { class: "bs-shoot" }, h("div", { class: "bs-spinbox" }, spinCanvas, h("small", {}, "Spin: click the ball, double-click to reset")), shootButton)),
-    chat.el);
-
-  powerInput.addEventListener("input", () => {
-    power = Number(powerInput.value);
-    powerOut.textContent = `${power} %`;
-    localStorage.setItem("pc.backshot.power", String(power));
-    draw();
-  });
+    meter,
+    hint,
+    h("div", { class: "bs-bottom" }, chat.el, h("fieldset", { class: "kit bs-crowd" }, h("legend", {}, "At the table"), crowdList)));
 
   // ================================================================ loading and streams
 
@@ -179,6 +192,17 @@ export function createBackshot({ os, onSignedOut }) {
     matchStream.addEventListener("chat", (e) => chat.line(JSON.parse(e.data).line));
     matchStream.addEventListener("chat-delete", (e) => chat.remove(JSON.parse(e.data).id));
     matchStream.addEventListener("match", (e) => onMatch(JSON.parse(e.data).match));
+    matchStream.addEventListener("aim", (e) => {
+      const d = JSON.parse(e.data);
+      if (!match || d.seat === match.you || anim) return;
+      remote = d;
+      updateMeter();
+      draw();
+    });
+    matchStream.addEventListener("crowd", (e) => {
+      crowd = JSON.parse(e.data).people;
+      renderCrowd();
+    });
     matchStream.addEventListener("shot", (e) => {
       const d = JSON.parse(e.data);
       play(d.match, d.result, d.outcome, d.seat);
@@ -196,6 +220,9 @@ export function createBackshot({ os, onSignedOut }) {
       shownShots = m.shots;
       called = null;
       aim.locked = false;
+      drag = null;
+      remote = null;
+      crowd = [];
       lastNote = "";
     }
     // The stream stays open through the "gg" window, so chat after the match still arrives.
@@ -244,6 +271,8 @@ export function createBackshot({ os, onSignedOut }) {
       return;
     }
     lastNote = `${nameOf(after, seat)} shoots…`;
+    remote = null;
+    drag = null;
     anim = { frames: result.frames, events: result.events, played: 0, start: performance.now(), duration: result.duration, after, note };
     render();
     tick();
@@ -275,6 +304,7 @@ export function createBackshot({ os, onSignedOut }) {
     setMatch(after);
     called = null;
     aim.locked = false;
+    remote = null;
     if (after.status !== "playing" && before?.status === "playing") finished();
     render();
   }
@@ -375,7 +405,8 @@ export function createBackshot({ os, onSignedOut }) {
     render();
   }
 
-  async function shoot() {
+  /** Shoots at `strength` (0 to 1): a stroke's pull, or the keyboard's power. */
+  async function shoot(strength = power / 100) {
     if (!myTurn() || anim || placing) return;
     const cue = cueBall();
     if (!cue) return void os.balloon("Backshot Billiards", "Place the cue ball first.");
@@ -386,7 +417,7 @@ export function createBackshot({ os, onSignedOut }) {
     const r = await act("/api/casino/backshot/shoot", {
       id: match.id,
       angle: aim.angle,
-      power: power / 100,
+      power: strength,
       spinX: -spin.x,
       spinY: spin.y,
       calledPocket: onEight ? called : null,
@@ -621,12 +652,15 @@ export function createBackshot({ os, onSignedOut }) {
       drawBall(ctx, b.id, g.x(b.x), g.y(b.y), r * g.s);
     }
 
-    // The cue stick, pulled back by the power.
-    if (myTurn() && cue && !placing) {
-      const back = (r * 1.6 + (power / 100) * 0.14) * g.s;
+    // The cue stick, drawn back as far as the stroke pulls it: yours, or the shooter's for everyone else.
+    if (myTurn() && cue && !placing) drawCue(aim.angle, drag ? drag.pull : 0);
+    else if (remote && cue && !anim && match.status === "playing" && remote.seat === match.rack.turn) drawCue(remote.angle, remote.power);
+
+    function drawCue(angle, pull) {
+      const back = (r * 1.6 + pull * PULL_FULL * 0.6) * g.s;
       const len = 0.9 * g.s;
-      const ux = -Math.cos(aim.angle);
-      const uy = -Math.sin(aim.angle);
+      const ux = -Math.cos(angle);
+      const uy = -Math.sin(angle);
       const sx = g.x(cue.x) + ux * back;
       const sy = g.y(cue.y) + uy * back;
       ctx.lineCap = "round";
@@ -737,16 +771,34 @@ export function createBackshot({ os, onSignedOut }) {
     render();
   }
 
-  // ---- pointer and keys on the table ----
+  // ---- the stroke: aim with the pointer, press and pull back for power, let go to shoot ----
   const toTable = (e) => {
     const r = canvas.getBoundingClientRect();
     return geometry().back(e.clientX - r.left, e.clientY - r.top);
   };
+  const aimAt = (p, cue) => {
+    aim.angle = Math.atan2(p.y - cue.y, p.x - cue.x);
+  };
+
   canvas.addEventListener("pointermove", (e) => {
     if (!match?.rack || !info) return;
     pointer = toTable(e);
     const cue = cueBall();
-    if (myTurn() && cue && !placing && !aim.locked) aim.angle = Math.atan2(pointer.y - cue.y, pointer.x - cue.x);
+    if (drag) {
+      // Only pulling straight back along the cue counts; moving sideways doesn't turn it.
+      const d = (drag.start.x - pointer.x) * Math.cos(aim.angle) + (drag.start.y - pointer.y) * Math.sin(aim.angle);
+      drag.pull = Math.min(1, Math.max(0, d / PULL_FULL));
+      updateMeter();
+      updateHint();
+      shareAim();
+    } else if (myTurn() && cue && !placing) {
+      if (aim.locked && Math.hypot(e.clientX - aim.from.x, e.clientY - aim.from.y) > KEY_AIM_SLACK) aim.locked = false;
+      // On a touch screen there's no hover: a tap aims instead (see pointerup).
+      if (!aim.locked && e.pointerType === "mouse") {
+        aimAt(pointer, cue);
+        shareAim();
+      }
+    }
     draw();
   });
   canvas.addEventListener("pointerleave", () => {
@@ -754,7 +806,7 @@ export function createBackshot({ os, onSignedOut }) {
     draw();
   });
   canvas.addEventListener("pointerdown", (e) => {
-    if (!myTurn()) return;
+    if (e.button !== 0 || !myTurn()) return;
     const p = toTable(e);
     if (placing) {
       if (canPlace(p.x, p.y)) void place(p.x, p.y);
@@ -771,28 +823,120 @@ export function createBackshot({ os, onSignedOut }) {
         return;
       }
     }
-    const cue = cueBall();
-    if (!cue) return;
-    aim.angle = Math.atan2(p.y - cue.y, p.x - cue.x);
-    aim.locked = !aim.locked;
-    sound.click();
+    if (!cueBall() || anim) return;
+    e.preventDefault();
+    canvas.setPointerCapture(e.pointerId);
+    drag = { start: p, pull: 0, x: e.clientX, y: e.clientY, touch: e.pointerType !== "mouse" };
+    sound.unlock();
+    updateMeter();
+    updateHint();
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    if (d.pull >= PULL_MIN && myTurn()) {
+      power = Math.max(1, Math.round(d.pull * 100));
+      localStorage.setItem("pc.backshot.power", String(power));
+      void shoot(d.pull);
+    } else {
+      // A tap on a touch screen aims there; otherwise letting go without pulling calls the stroke off.
+      const cue = cueBall();
+      if (d.touch && cue && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 10) {
+        aimAt(toTable(e), cue);
+        aim.locked = false;
+      }
+      shareAim();
+    }
+    updateMeter();
     render();
   });
+  /** Calls off a stroke being pulled back: Esc, a right-click, or the pointer being taken away. */
+  function cancelStroke() {
+    if (!drag) return;
+    drag = null;
+    shareAim();
+    updateMeter();
+    render();
+  }
+  canvas.addEventListener("pointercancel", cancelStroke);
+  canvas.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    cancelStroke();
+  });
+
   el.tabIndex = -1;
   el.addEventListener("keydown", (e) => {
-    if (!myTurn() || e.target.closest("input, select, textarea, button")) return;
-    const step = (e.shiftKey ? 2 : 0.25) * (Math.PI / 180);
+    if (e.key === "Escape" && drag) {
+      e.preventDefault();
+      return cancelStroke();
+    }
+    if (!myTurn() || drag || e.target.closest("input, select, textarea, button")) return;
+    const step = (e.shiftKey ? 0.25 : 2) * (Math.PI / 180);
     if (e.key === "ArrowLeft") aim.angle -= step;
     else if (e.key === "ArrowRight") aim.angle += step;
-    else if (e.key === "ArrowUp") powerInput.value = String(Math.min(100, power + 5));
-    else if (e.key === "ArrowDown") powerInput.value = String(Math.max(1, power - 5));
+    else if (e.key === "ArrowUp") power = Math.min(100, power + 5);
+    else if (e.key === "ArrowDown") power = Math.max(1, power - 5);
     else if (e.key === " ") void shoot();
     else return;
     e.preventDefault();
-    if (e.key === "ArrowUp" || e.key === "ArrowDown") powerInput.dispatchEvent(new Event("input"));
-    aim.locked = true;
+    if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      localStorage.setItem("pc.backshot.power", String(power));
+      updateMeter();
+    } else if (e.key !== " ") {
+      // The keys hold the aim until the mouse moves away from where it was.
+      aim.locked = true;
+      aim.from = lastClient;
+      shareAim();
+    }
     draw();
   });
+  let lastClient = { x: -1e6, y: -1e6 };
+  el.addEventListener("pointermove", (e) => {
+    lastClient = { x: e.clientX, y: e.clientY };
+  });
+
+  /** Tells the table where this player's cue is, at most every SHARE_AIM_MS, so others see it move. */
+  let aimSent = 0;
+  let aimTimer = 0;
+  let aimBusy = false;
+  function shareAim() {
+    clearTimeout(aimTimer);
+    if (!myTurn() || placing) return;
+    const wait = SHARE_AIM_MS - (performance.now() - aimSent);
+    if (wait > 0 || aimBusy) {
+      aimTimer = setTimeout(shareAim, Math.max(wait, 30));
+      return;
+    }
+    aimSent = performance.now();
+    aimBusy = true;
+    api("/api/casino/backshot/aim", { id: match.id, angle: aim.angle, power: drag ? drag.pull : 0 })
+      .catch(() => {}) // Only a picture for the others: a lost one is fine.
+      .finally(() => {
+        aimBusy = false;
+      });
+  }
+
+  /** The power meter: the stroke being pulled, the shooter's for watchers, or the keyboard's power (dimmed). */
+  function updateMeter() {
+    const mine = myTurn();
+    const value = drag ? drag.pull : mine ? power / 100 : remote && match?.rack && remote.seat === match.rack.turn ? remote.power : 0;
+    const pct = Math.round(value * 100);
+    meterFill.style.cssText = `height: ${100 - pct}%`; // the dark cover over the part not reached
+    meter.classList.toggle("set", mine && !drag);
+    meter.setAttribute("aria-valuenow", String(pct));
+    meterOut.textContent = mine || pct ? `${pct} %` : "";
+  }
+
+  /** Who is at the table, beside the chat: players with their seat colour, then spectators. */
+  function renderCrowd() {
+    fill(crowdList, crowd.length
+      ? crowd.map((p) => h("div", { class: `bs-who${p.seat === null ? "" : ` bs-p${p.seat}`}` },
+        h("span", {}, p.seat === null ? "" : "● ", p.name), h("b", {}, num(p.rating))))
+      : h("small", {}, "Just you so far."));
+  }
+
   new ResizeObserver(() => draw()).observe(canvas);
 
   // ================================================================ rendering
@@ -824,18 +968,9 @@ export function createBackshot({ os, onSignedOut }) {
 
     const stake = m.tournamentId ? "Tournament match" : m.amount ? (m.wager === "ball" ? `${num(m.amount)} chips a ball` : `${num(m.amount)} chips each, winner takes all`) : "Friendly: no chips";
     const mine = myTurn();
-    const onEight = mine && m.rack.onEight[me] && !m.rack.breakShot;
-    if (!live) hint.textContent = "";
-    else if (anim) hint.textContent = "…";
-    else if (mine && placing) hint.textContent = m.rack.ballInHand === "kitchen" ? "Ball in hand: click behind the line to place the cue ball." : "Ball in hand: click anywhere to place the cue ball.";
-    else if (mine && onEight) hint.textContent = called === null ? "All your balls are down. Click a pocket to call the 8." : `8 ball, ${pocketName(called)} pocket. Aim and shoot!`;
-    else if (mine) hint.textContent = aim.locked ? "Aim locked. Set power and spin, then Shoot (or press Space). Click the table to aim again." : "Move the pointer to aim and click to lock it. Arrow keys fine-tune.";
-    else if (m.showBy) hint.textContent = me === null ? "Waiting for both players to come to the table." : `Waiting for ${nameOf(m, me === 0 ? 1 : 0)} to come to the table. If they don't, you go through.`;
-    else if (me !== null) hint.textContent = `${nameOf(m, m.rack.turn)} is shooting.`;
-    else hint.textContent = `Watching ${nameOf(m, 0)} vs ${nameOf(m, 1)}.`;
-
+    if (!mine) drag = null;
     if (live && mine && m.rack.ballInHand && !cueBall() && !placing) placing = true;
-    shootButton.disabled = !mine || busy || placing;
+    updateHint();
     placeButton.hidden = !(mine && m.rack.ballInHand);
     placeButton.textContent = placing ? "Aim instead" : "Move cue ball";
     placeButton.disabled = placing && !cueBall();
@@ -863,8 +998,30 @@ export function createBackshot({ os, onSignedOut }) {
     chat.show(m);
     statusEl.textContent = lastNote || (live ? `Rack ${m.rackNo + 1} · ${stake}` : "Match over.");
     updateClock();
+    updateMeter();
+    renderCrowd();
     drawSpin();
     requestAnimationFrame(() => draw());
+  }
+
+  function updateHint() {
+    const m = match;
+    const me = m.you;
+    const mine = myTurn();
+    const onEight = mine && m.rack.onEight[me] && !m.rack.breakShot;
+    const stroke = "Aim with the mouse, then press and drag back to set the power. Let go to shoot.";
+    if (m.status !== "playing") hint.textContent = "";
+    else if (anim) hint.textContent = "…";
+    else if (mine && drag) hint.textContent = drag.pull < PULL_MIN
+      ? "Pull back to set the power. To call it off, let go without pulling, press Esc or right-click."
+      : `Power ${Math.round(drag.pull * 100)} %. Let go to shoot.`;
+    else if (mine && placing) hint.textContent = m.rack.ballInHand === "kitchen" ? "Ball in hand: click behind the line to place the cue ball." : "Ball in hand: click anywhere to place the cue ball.";
+    else if (mine && onEight && called === null) hint.textContent = "All your balls are down. Click a pocket to call the 8.";
+    else if (mine && onEight) hint.textContent = `8 ball, ${pocketName(called)} pocket. ${stroke}`;
+    else if (mine) hint.textContent = `${stroke} Arrow keys fine-tune the aim (Shift for finer), Up and Down set the power, Space shoots.`;
+    else if (m.showBy) hint.textContent = me === null ? "Waiting for both players to come to the table." : `Waiting for ${nameOf(m, me === 0 ? 1 : 0)} to come to the table. If they don't, you go through.`;
+    else if (me !== null) hint.textContent = `${nameOf(m, m.rack.turn)} is shooting.`;
+    else hint.textContent = `Watching ${nameOf(m, 0)} vs ${nameOf(m, 1)}.`;
   }
 
   function updateClock() {
@@ -1039,6 +1196,7 @@ export function createBackshot({ os, onSignedOut }) {
       clearTimeout(infoTimer);
       clearInterval(clockTimer);
       clearTimeout(ggTimer);
+      clearTimeout(aimTimer);
       chat.close();
       cancelAnimationFrame(rafId);
       lobbyStream?.close();

@@ -554,6 +554,20 @@ Player-vs-player 8-ball. The house takes nothing and VIP and punch card bonuses 
     Check fairness button fills it in; it rebuilds the rack and the breaker and checks the seed's hash.
   - **Control Panel** (`backshot-admin.js`): the three settings, plus every open table and live match with
     a Call off button (draw, chips back, in the admin history).
+- **Shooting** (browser side, `backshot.js`): the cue follows the mouse. Press and drag straight back to
+  set the power (a pull of `PULL_FULL`, 0.32 m of table, is 100 %), and let go to shoot. Letting go without
+  pulling, Esc or a right-click calls the stroke off. Moving sideways during a pull doesn't turn the cue. On a
+  touch screen a tap aims. Keys: the arrows fine-tune the aim (Shift for finer) and hold it until the mouse moves
+  away, Up and Down set the power on the meter, and Space shoots at it. The server only ever gets the angle,
+  power and spin, so none of this changes the physics or what Provably Fair checks.
+- **The table screen:** players and the shot clock on top, spin and buttons on the left, the power meter on the
+  right, then the hint, the chat and an **At the table** list.
+  - **Live cue:** while it's your turn, the browser sends where your cue is (`POST /api/casino/backshot/aim`,
+    at most every 100 ms; the server passes on at most one every `AIM_EVERY_MS`, 50 ms, per match). It goes out
+    as an `aim` event on the match's stream, so the opponent and spectators see the cue and the power meter
+    move. Nothing is stored or logged.
+  - **At the table** lists both players, then spectators by name, with their ratings, as a `crowd` event
+    whenever someone opens or closes the match. Spectators in PolfIM's invisible mode stay off the list.
 - **Table chat** (`src/casino/backshot-chat.ts`, migration 11, browser side `backshot-chat.js`): one chat per
   match, shared by both players and everyone watching. It's open while the table is open or the match is
   on, and for 2 minutes after a played match ends, for a "gg" (`CHAT_AFTER_MATCH_SECONDS`). Browsers keep

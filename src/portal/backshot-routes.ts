@@ -1,9 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { type BackshotChat, CHAT_AFTER_MATCH_SECONDS, CHAT_MAX, CHAT_TIMEOUTS_S } from "../casino/backshot-chat.ts";
-import { BACKSHOT_SETTINGS, type BackshotGame, type MatchView, type TableEvent } from "../casino/backshot-game.ts";
+import { BACKSHOT_SETTINGS, type BackshotGame, type CrowdPerson, type MatchView, type TableEvent } from "../casino/backshot-game.ts";
 import type { Seat } from "../casino/backshot-rules.ts";
-import type { BackshotStats } from "../casino/backshot-stats.ts";
+import { type BackshotStats, START_RATING } from "../casino/backshot-stats.ts";
 import { type BackshotTournaments, MAX_PLACES, MAX_PLAYERS, MIN_PLAYERS, PRIZE_SPLITS } from "../casino/backshot-tournament.ts";
 import { CasinoError } from "../casino/casino.ts";
 import type { Store } from "../core/store.ts";
@@ -15,6 +15,7 @@ const Bodies = {
   open: z.object({ wager: z.enum(["winner", "ball"]), amount: z.int().min(0) }),
   id: z.object({ id: matchId }),
   place: z.object({ id: matchId, x: z.number(), y: z.number() }),
+  aim: z.object({ id: matchId, angle: z.number(), power: z.number().min(0).max(1) }),
   shoot: z.object({
     id: matchId,
     angle: z.number(),
@@ -43,7 +44,10 @@ const STREAMS_TOTAL = 2000;
 const RECHECK_STREAM_MS = 5 * 60_000;
 const LEADERBOARD_MAX = 100;
 
-type Stream = { res: ServerResponse; userId: string; session: string; matchId: string | null };
+type Stream = { res: ServerResponse; userId: string; name: string; session: string; matchId: string | null };
+
+/** What the streams need to list who is at a table: ratings, and who is in PolfIM's invisible mode. */
+export type CrowdLookup = { rating: (userId: string) => number; hidden: (userId: string) => boolean };
 
 /**
  * Live updates for Backshot Billiards. A browser opens one stream for the
@@ -55,10 +59,12 @@ export class BackshotStreams {
   readonly #game: BackshotGame;
   readonly #recheck: ((cookie: string | undefined) => Promise<boolean>) | undefined;
   readonly #streams = new Set<Stream>();
+  readonly #lookup: CrowdLookup | undefined;
 
-  constructor(game: BackshotGame, recheck?: (cookie: string | undefined) => Promise<boolean>) {
+  constructor(game: BackshotGame, recheck?: (cookie: string | undefined) => Promise<boolean>, lookup?: CrowdLookup) {
     this.#game = game;
     this.#recheck = recheck;
+    this.#lookup = lookup;
     game.subscribe((id, e) => this.#send(id, e));
     game.setPresence((userId, matchId) => [...this.#streams].some((s) => s.userId === userId && s.matchId === matchId));
   }
@@ -69,13 +75,14 @@ export class BackshotStreams {
     const view = matchId ? this.#game.match(matchId, viewer.userId) : null;
     res.writeHead(200, { ...headers, "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" });
     res.write("retry: 5000\n\n");
-    const stream: Stream = { res, userId: viewer.userId, session: viewer.session, matchId };
+    const stream: Stream = { res, userId: viewer.userId, name: viewer.name, session: viewer.session, matchId };
     this.#streams.add(stream);
     const playing = view !== null && view.you !== null;
     if (playing) this.#game.present(viewer.userId, true);
     // Arriving can change the match (a tournament match starts once both players are here),
     // so the first state sent is read after that, not before.
     if (view) res.write(`event: match\ndata: ${JSON.stringify({ type: "match", match: this.#game.match(view.id, viewer.userId) })}\n\n`);
+    if (matchId) this.#crowd(matchId);
 
     const cookie = req.headers.cookie;
     const recheck = this.#recheck
@@ -87,6 +94,7 @@ export class BackshotStreams {
     const done = () => {
       clearInterval(recheck);
       if (!this.#streams.delete(stream)) return;
+      if (stream.matchId) this.#crowd(stream.matchId);
       const stillHere = [...this.#streams].some((s) => s.userId === stream.userId && s.matchId === stream.matchId);
       if (!playing || stillHere) return;
       try {
@@ -103,6 +111,28 @@ export class BackshotStreams {
   /** Closes a session's streams, after logging off. */
   endSession(session: string): void {
     for (const s of this.#streams) if (s.session === session) s.res.end();
+  }
+
+  /**
+   * Tells a match's streams who is at its table: the players first, then spectators by name.
+   * Spectators in invisible mode stay off the list; players are always on it.
+   */
+  #crowd(matchId: string): void {
+    let m: MatchView;
+    try {
+      m = this.#game.match(matchId, null);
+    } catch {
+      return; // Gone, or shutting down: nobody to tell.
+    }
+    const people = new Map<string, CrowdPerson>();
+    for (const s of this.#streams) {
+      if (s.matchId !== matchId || people.has(s.userId)) continue;
+      const seat = seatOf(m, s.userId);
+      if (seat === null && this.#lookup?.hidden(s.userId)) continue;
+      people.set(s.userId, { userId: s.userId, name: s.name, rating: this.#lookup?.rating(s.userId) ?? START_RATING, seat });
+    }
+    const list = [...people.values()].sort((a, b) => (a.seat ?? 2) - (b.seat ?? 2) || a.name.localeCompare(b.name));
+    this.#send(matchId, { type: "crowd", people: list });
   }
 
   #send(matchId: string | null, e: TableEvent): void {
@@ -187,6 +217,11 @@ export function backshotRoutes(o: {
       const { id, x, y } = parse(Bodies.place, await readJson(req));
       return game.place(viewer.userId, id, x, y);
     },
+    "POST /api/casino/backshot/aim": async ({ req, viewer }) => {
+      const { id, angle, power } = parse(Bodies.aim, await readJson(req));
+      return { sent: game.aim(viewer.userId, id, angle, power) };
+    },
+
     "POST /api/casino/backshot/shoot": async ({ req, viewer }) => {
       const { id, calledPocket, ...shot } = parse(Bodies.shoot, await readJson(req));
       return game.shoot(viewer.userId, id, shot, calledPocket ?? null);

@@ -136,7 +136,15 @@ export type TableEvent =
   | { type: "shot"; match: MatchView; seat: Seat; result: Pick<ShotResult, "frames" | "events" | "duration">; outcome: ShotOutcome }
   | { type: "chat"; line: ChatLine }
   | { type: "chat-delete"; id: number }
-  | { type: "tournaments"; id: string };
+  | { type: "tournaments"; id: string }
+  | { type: "aim"; seat: Seat; angle: number; power: number }
+  | { type: "crowd"; people: CrowdPerson[] };
+
+/** Someone at a match's table, for the list beside the chat. `seat` is null for a spectator. */
+export type CrowdPerson = { userId: string; name: string; rating: number; seat: Seat | null };
+
+/** The shooter's cue goes out to the table at most this often. */
+export const AIM_EVERY_MS = 50;
 
 export type DumpFlag = { matchId: string; winner: string; loser: string; netChips: number; threshold: number };
 
@@ -207,6 +215,8 @@ export class BackshotGame {
   readonly #log: Log;
   readonly #now: () => number;
   readonly #listeners: ((matchId: string | null, e: TableEvent) => void)[] = [];
+  /** When each match's cue last went out (aim), so a busy browser can't flood the streams. */
+  readonly #lastAim = new Map<string, number>();
   readonly #flagListeners: ((f: DumpFlag) => void)[] = [];
   #clock: ReturnType<typeof setInterval> | undefined;
   /** Whether a player has a stream open on a match. Without one (tests), everyone counts as here. */
@@ -465,6 +475,21 @@ export class BackshotGame {
     return this.match(id, userId);
   }
 
+  /**
+   * Where the shooter's cue is right now (`power` is how far it's pulled back, 0 to 1),
+   * so the opponent and spectators see it move. Nothing is stored: it only goes out on
+   * the match's stream, and a stream that misses one just shows the next.
+   */
+  aim(userId: string, id: string, angle: number, power: number): boolean {
+    const { seat, state } = this.#playing(id, userId);
+    if (state.turn !== seat) throw new CasinoError(409, "It's not your turn.");
+    const t = this.#now();
+    if (t - (this.#lastAim.get(id) ?? -Infinity) < AIM_EVERY_MS) return false;
+    this.#lastAim.set(id, t);
+    this.#emit(id, { type: "aim", seat, angle, power });
+    return true;
+  }
+
   /** Takes a shot. `calledPocket` is needed on the 8 only. */
   shoot(userId: string, id: string, shot: Shot, calledPocket: number | null = null) {
     this.tick();
@@ -685,6 +710,7 @@ export class BackshotGame {
    */
   #end(r: Row, winner: Seat | null, reason: MatchEnd, t: number, o: { rated: boolean; state?: RackState; by?: string }): void {
     const flags: DumpFlag[] = [];
+    this.#lastAim.delete(r.id);
     this.#store.tx(() => {
       const cur = this.#get(r.id);
       if (cur.status !== "open" && cur.status !== "playing") return;
