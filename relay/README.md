@@ -122,8 +122,10 @@ Press Ctrl+C to stop following the logs. The containers keep running.
 docker run --rm --network host --entrypoint ffmpeg discord-media-streamer \
   -hide_banner -re -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency=440 \
   -c:v libx264 -preset veryfast -bf 0 -b:v 2500k -g 60 -c:a aac -b:a 128k -ar 48000 -ac 2 \
-  -f mpegts "srt://<VPS Tailscale IP>:8890?streamid=publish:live&pkt_size=1316"
+  -f mpegts "srt://<VPS Tailscale IP>:8890?streamid=publish:live&pkt_size=1128"
 ```
+
+`pkt_size=1128` is 6 TS packets, so each SRT packet fits in Tailscale's 1280-byte MTU without being split.
 
 Leave it running. The relay logs `is publishing to path 'live'`.
 

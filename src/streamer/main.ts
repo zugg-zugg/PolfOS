@@ -25,6 +25,16 @@ const PUBLISH_TOKEN_TTL_S = 30 * 24 * 3600;
  * only adds 1 second of delay to a 24/7 channel.
  */
 const SRT_LATENCY_US = 1_000_000;
+/**
+ * Bytes of video in each SRT packet: 6 MPEG-TS packets of 188 bytes.
+ * The stream goes to the VPS over Tailscale, whose tunnel MTU is 1280.
+ * Each packet also carries 16 bytes of SRT header, 8 of UDP and 20 of IPv4
+ * (40 of IPv6). FFmpeg's default of 1316 (7 TS packets) made 1360-byte packets,
+ * so every one was split in two and put back together on the VPS, and losing
+ * either half lost the whole packet. 1128 makes 1172 bytes (1192 on IPv6),
+ * which fits. 7 TS packets can never fit under 1280.
+ */
+const SRT_PAYLOAD_BYTES = 6 * 188;
 
 const log = createLog("streamer");
 beat(true, "starting");
@@ -42,7 +52,7 @@ const relay = relayUrl(env("RELAY_SRT_URL"));
 const key = loadSigningKey(env("SIGNING_KEY_FILE", "/data/portal-signing-key.pem"));
 const token = relayToken(key, "streamer", [{ action: "publish", path: STREAM_PATH }], PUBLISH_TOKEN_TTL_S);
 // MediaMTX takes the token as the password in the stream ID.
-relay.search = `streamid=publish:${STREAM_PATH}:streamer:${token}&pkt_size=1316&latency=${SRT_LATENCY_US}`;
+relay.search = `streamid=publish:${STREAM_PATH}:streamer:${token}&pkt_size=${SRT_PAYLOAD_BYTES}&latency=${SRT_LATENCY_US}`;
 const store = new Store(databaseFile());
 const output = new RelayOutput(settings, log, { destination: relay.toString(), secret: token });
 
