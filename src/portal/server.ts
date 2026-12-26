@@ -21,6 +21,7 @@ import { buildGuide, DEFAULT_BREAK_SECONDS } from "./guide.ts";
 import { casinoRoutes } from "./casino-routes.ts";
 import type { BlackjackGame } from "../casino/blackjack-game.ts";
 import type { MinesGame } from "../casino/mines-game.ts";
+import type { HiloGame } from "../casino/hilo-game.ts";
 import { blackjackRoutes } from "./blackjack-routes.ts";
 import type { BackshotChat } from "../casino/backshot-chat.ts";
 import type { BackshotGame } from "../casino/backshot-game.ts";
@@ -29,6 +30,7 @@ import type { BackshotTournaments } from "../casino/backshot-tournament.ts";
 import { type BackshotStreams, backshotRoutes } from "./backshot-routes.ts";
 import { type BustinDeps, bustinPublic, bustinRoutes } from "./bustin-routes.ts";
 import { minesRoutes } from "./mines-routes.ts";
+import { hiloRoutes } from "./hilo-routes.ts";
 import { AWAY_MAX, MESSAGE_MAX, Messenger, MessengerError } from "./messenger.ts";
 import { LoginRefused, readCookie, SESSION_MAX_AGE_S, sessionCookie, type Viewer, type Viewers } from "./viewers.ts";
 
@@ -54,6 +56,8 @@ export interface PortalDeps {
   casino?: Casino;
   /** Mines, on the same casino books. Absent: its routes don't exist. */
   mines?: MinesGame;
+  /** Hilo, on the same casino books. Absent: its routes don't exist. */
+  hilo?: HiloGame;
   /** Blackjack, on the same casino books. Absent: its routes don't exist. */
   blackjack?: BlackjackGame;
   /** Bustin.tv. Absent: its routes don't exist. */
@@ -371,6 +375,7 @@ export function createPortalServer(deps: PortalDeps): Server {
     // ---- Control Panel: admins only, checked in handle() ----
     ...(deps.casino ? casinoRoutes({ casino: deps.casino, store, now }) : {}),
     ...(deps.mines ? minesRoutes({ mines: deps.mines, store, now }) : {}),
+    ...(deps.hilo ? hiloRoutes({ hilo: deps.hilo, store, now }) : {}),
     ...(deps.blackjack ? blackjackRoutes({ blackjack: deps.blackjack, store, now }) : {}),
     ...(deps.backshot
       ? backshotRoutes({ backshot: deps.backshot.game, stats: deps.backshot.stats, streams: deps.backshot.streams, chat: deps.backshot.chat, tournaments: deps.backshot.tournaments, store, headers, now, streaming: STREAMING })

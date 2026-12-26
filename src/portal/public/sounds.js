@@ -296,6 +296,27 @@ export const cashout = (multiplier = 1) =>
     [1567.98, 2093].forEach((f, i) => note(f, run.length * 0.07 + i * 0.06, 0.18, { type: "square", volume: 0.05, attack: 0.002, bus: casinoBus }));
   });
 
+// ---- Hilo (casino channel) ----
+
+/** A card turned over: a soft papery snap. */
+export const cardFlip = () =>
+  casino(() => {
+    note(2400 + Math.random() * 300, 0, 0.025, { type: "triangle", volume: 0.05, attack: 0.001, bus: casinoBus });
+    note(420, 0.01, 0.05, { type: "square", volume: 0.03, attack: 0.001, bus: casinoBus });
+  });
+
+/** A wrong guess: three square notes falling, like an old arcade cabinet. */
+export const hiloLose = () =>
+  casino(() => [[392, 0], [311.13, 0.12], [233.08, 0.24]].forEach(([f, at]) => note(f, at, 0.22, { type: "square", volume: 0.06, attack: 0.004, bus: casinoBus })));
+
+/** A called shot hit: a fanfare up the major chord, then coins. */
+export const hiloShot = () =>
+  casino(() => {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => note(f, i * 0.09, 0.35, { type: "square", volume: 0.07, attack: 0.004, bus: casinoBus }));
+    for (const f of [1046.5, 1318.5, 1567.98]) note(f, 0.4, 0.8, { type: "triangle", volume: 0.06, attack: 0.01, bus: casinoBus });
+    [1567.98, 2093, 1567.98, 2637].forEach((f, i) => note(f, 0.5 + i * 0.06, 0.18, { type: "square", volume: 0.05, attack: 0.002, bus: casinoBus }));
+  });
+
 // ---- Bayou Big Wheel (casino channel) ----
 
 /** A peg passing the leather flapper: a dry wooden click. */

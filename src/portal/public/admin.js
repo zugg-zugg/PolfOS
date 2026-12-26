@@ -4,6 +4,7 @@
 
 import { api, clock, fill, h } from "./lib.js";
 import { diceAdminSection } from "./dice-admin.js";
+import { hiloAdminSection } from "./hilo-admin.js";
 import { kenoAdminSection } from "./keno-admin.js";
 import { backshotAdminSection } from "./backshot-admin.js";
 import { bayouAdminSection } from "./bayou-admin.js";
@@ -325,7 +326,7 @@ export function createAdmin({ onSignedOut }) {
     },
 
     async casino() {
-      const [c, mines, kenoSection, blackjack, bayouSection, diceSection, backshotSection] = await Promise.all([load("/api/admin/casino"), load("/api/admin/casino/mines"), kenoAdminSection({ load, act }), load("/api/admin/casino/blackjack"), bayouAdminSection({ load, act }), diceAdminSection({ load, act }), backshotAdminSection({ load, act })]);
+      const [c, mines, kenoSection, blackjack, bayouSection, diceSection, hiloSection, backshotSection] = await Promise.all([load("/api/admin/casino"), load("/api/admin/casino/mines"), kenoAdminSection({ load, act }), load("/api/admin/casino/blackjack"), bayouAdminSection({ load, act }), diceAdminSection({ load, act }), hiloAdminSection({ load, act }), backshotAdminSection({ load, act })]);
       if (!c) return null;
       const n = (v) => Number(v).toLocaleString();
       const pct = (x) => `${(x * 100).toFixed(2)} %`;
@@ -374,7 +375,8 @@ export function createAdmin({ onSignedOut }) {
         h("fieldset", { class: "group" }, h("legend", {}, "Rules"),
           field("houseEdgeBp", "House edge", "%", 100),
           field("maxPayout", "Max payout per bet, bonuses included (0 = off)", "chips"),
-          h("div", { class: "muted" }, "One house edge for the whole casino: Plinkko, Mines, Keno, Bayou Big Wheel and Dice rescale their tables to it, so players get back 100 % minus the edge over many bets (before VIP and full-card bonuses). A Mines round keeps the edge it started with. The max payout applies to every game; Mines, Keno, Bayou Big Wheel and Dice can set a lower one of their own (Bayou's daily free spin is never capped). Blackjack is the exception: it pays the classic 3:2 and 1:1, and its edge (about 0.5 %) comes from its rules.")),
+          h("div", { class: "muted" }, "One house edge for the whole casino: Hilo (and its called-shot table), Plinkko, Mines, Keno, Bayou Big Wheel and Dice rescale their tables to it, so players get back 100 % minus the edge over many bets (before VIP and full-card bonuses). A Mines or Hilo round keeps the edge it started with. The max payout applies to every game; Hilo, Mines, Keno, Bayou Big Wheel and Dice can set a lower one of their own (Bayou's daily free spin is never capped). Blackjack is the exception: it pays the classic 3:2 and 1:1, and its edge (about 0.5 %) comes from its rules.")),
+        hiloSection,
         mines ? minesSection(mines, act) : null,
         kenoSection,
         bayouSection,

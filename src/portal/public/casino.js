@@ -7,6 +7,7 @@ import * as sound from "./sounds.js";
 import { createMinesVerifier, minesArt, mult as minesMult } from "./mines.js";
 import { bayouArt, bayouHistoryText, createBayouVerifier } from "./bayou.js";
 import { createBlackjackVerifier } from "./blackjack.js";
+import { createHiloVerifier, hiloHistoryText } from "./hilo.js";
 import { createBackshotDrawVerifier, createBackshotVerifier, drawBall } from "./backshot-shared.js";
 
 const BP = 10_000;
@@ -18,6 +19,8 @@ const KENO_RISKS = [["classic", "Classic"], ["low", "Low"], ["medium", "Medium"]
  * the Featured Game spotlight, which rotates through the playable games.
  */
 const GAMES = [
+  { id: "hilo", added: "2026-12-24", name: "Hilo", text: "Higher or lower? Build a streak, call your shot!", art: () => hiloArt(), bg: "var(--felt)",
+    hook: "CALL YOUR SHOT", pitch: "Guess if the next card is higher or lower, skip any card, and cash out whenever you like. Feeling lucky? Call how many you'll get right in a row: hit it and a fixed bonus is yours." },
   { id: "backshot", added: "2026-12-15", name: "Backshot Billiards", text: "8-ball against other players. Play for chips or for fun.", art: backshotArt, bg: "var(--felt)",
     hook: "PLAYER VS PLAYER", pitch: "Rack 'em up against another player! Bet chips winner-takes-all or per ball, or play a friendly. Climb the rating board and keep your stats forever." },
   { id: "dice", added: "2026-12-15", name: "Dice", text: "Roll under or over your number. Up to 9,900×!", art: diceArt, bg: "var(--felt)",
@@ -32,7 +35,6 @@ const GAMES = [
     hook: "BLACKJACK PAYS 3:2", pitch: "Beat the dealer to 21 without going over. Double down, split up to 4 hands, and take insurance when the dealer shows an ace." },
   { id: "keno", added: "2026-12-13", name: "Keno", text: "Pick up to 10 numbers, 10 balls drawn. Up to 10,000×!", art: kenoArt, bg: "var(--navy)",
     hook: "UP TO 10,000×", pitch: "Pick up to 10 lucky numbers from 1 to 40, then watch 10 balls drop. Match them all on High risk for 10,000× your bet. Auto mode bets for you." },
-  { name: "Hi-Lo", text: "Higher or lower? Build a streak, cash out anytime.", art: () => hiloArt(), bg: "var(--felt)" },
   { name: "Polfwack Slots", text: "3 reels, 5 lines.", art: () => slotsArt(), bg: "var(--navy)" },
   { name: "Roulette", text: "Single-zero European wheel.", art: () => h("div", { class: "wheel-art" }), bg: "var(--felt)" },
   { name: "Video Poker", text: "Jacks or Better. Hold, draw, win.", art: () => h("b", { style: "color:var(--gold);font:bold 13px Verdana" }, "ROYAL FLUSH"), bg: "var(--felt)" },
@@ -505,6 +507,7 @@ export function createCasinoLobby({ os, onSignedOut }) {
         ". Bonuses are a share of your profit on a winning bet, never of a losing one. They're shown separately, so every bet still verifies. A gold star marks Discord Nitro members.",
         h("h3", {}, "Plinkko"), "Pick a bet, a risk level and 8 to 16 rows, then drop the ball. Each peg sends it left or right with even odds, and the slot it lands in pays that multiple of your bet. Edge slots pay most and are hit least. The house keeps about 1 % over many drops.",
         h("h3", {}, "Mines"), "Pick a bet and 1 to 24 mines hidden on a 5×5 board, then turn tiles one at a time. Each star raises the multiplier; a mine loses the bet. Cash out whenever you like. More mines pay more per tile. Leave a round alone too long and it is cashed out for you (or your bet comes back if you hadn't turned a tile).",
+        h("h3", {}, "Hilo"), "Bet and press Start: a card is turned face up. Guess whether the next card will be higher or lower. On 2 to Queen, Higher and Lower both win on the same rank too; an Ace offers Higher or Same, a King Lower or Same. Aces are low and Kings high, and suits don't count. Each button shows its chance and the multiplier a right guess brings. Every right guess raises your multiplier, a wrong one loses the bet. Skip a card for free whenever you like, and cash out after any right guess. Cards come from an endless deck, so the cards before don't change the odds. Every way of playing returns about 99 % over many rounds. Call your shot: before you start, pick how many right guesses in a row you'll make and stake an extra share of your bet on it (25 % unless the casino changes it; the game shows your exact stake). Hit it and its bonus (shown before you start) is paid straight away and is yours whatever happens next. Until you hit it you can't skip or cash out, and if you miss you lose your bet and your stake. Leave a round too long and it is cashed out for you (or your bet comes back if you hadn't played a card); a called shot not yet hit is lost.",
         h("h3", {}, "Keno"), "Pick 1 to 10 numbers from 1 to 40 (or press Auto Pick), choose a risk level, and bet. The casino draws 10 numbers; the more of yours it draws, the more you win. The table under the board shows what each number of hits pays for your picks and risk. Low risk pays small amounts often; High pays nothing for most hit counts but a lot for the rare big ones. Every risk level returns the same over many bets: about 99 %. Auto mode places bets for you, with on-win and on-loss bet changes and stop-on-profit and loss limits.",
         h("h3", {}, "Blackjack"), "Bet and press Deal. Get closer to 21 than the dealer without going over. Picture cards count 10 and aces 1 or 11. Hit takes a card, Stand keeps your hand, Double doubles your bet for exactly one more card, and Split turns a pair into two hands (up to 4; split aces get one card each). Blackjack pays 3 to 2, other wins 1 to 1, and a tie gets your bet back. The dealer stands on soft 17 and checks for blackjack first. When the dealer shows an ace you can buy insurance for half your bet; it pays 2 to 1 if the dealer has blackjack. Cards come from an endless deck, so counting cards doesn't help. Blackjack's house edge comes from its rules: about 0.5 % with perfect play. Leave a round too long and your hands stand for you.",
         h("h3", {}, "Bayou Big Wheel"), "Pick a chip value and click the symbols to put chips on them, then spin. The wheel has 54 segments: the fewer a symbol has, the more it pays (the multiplier on each plaque includes your chip). Land the Polfwack Belle and the bonus wheel spins: chips on the Belle pay whatever it lands on, up to 200×. Land Free Spin and your same bet spins 3 more times for free. Every symbol returns about 99 % over many spins. Once every 24 hours you get a free spin on the house: each symbol pays a fixed prize, and the Belle's is multiplied by the bonus wheel. A new season gives everyone their free spin back.",
@@ -894,6 +897,7 @@ export function createFairness({ os, onSignedOut }) {
   const out = h("div", { class: "out" }, "Fill in a revealed server seed and press Verify.");
   const minesBox = createMinesVerifier();
   const blackjackBox = createBlackjackVerifier();
+  const hiloBox = createHiloVerifier();
   const bayouBox = createBayouVerifier();
   const backshotBox = createBackshotVerifier();
   const drawBox = createBackshotDrawVerifier();
@@ -930,6 +934,7 @@ export function createFairness({ os, onSignedOut }) {
       h("div", { style: "display:flex;justify-content:flex-end" }, h("button", { class: "btn23", type: "button", onclick: verify }, "Verify")),
       out),
     minesBox.el,
+    hiloBox.el,
     blackjackBox.el,
     bayouBox.el,
     backshotBox.el,
@@ -964,6 +969,7 @@ export function createFairness({ os, onSignedOut }) {
         v.client.value = r.revealed.clientSeed;
         minesBox.seeds(r.revealed.serverSeed, r.revealed.clientSeed);
         blackjackBox.seeds(r.revealed.serverSeed, r.revealed.clientSeed);
+        hiloBox.seeds(r.revealed.serverSeed, r.revealed.clientSeed);
         bayouBox.seeds(r.revealed.serverSeed, r.revealed.clientSeed);
       }
       await load();
@@ -1052,6 +1058,7 @@ export function createFairness({ os, onSignedOut }) {
     if (!b) return;
     if (b.game === "mines") return minesBox.prefill(b);
     if (b.game === "blackjack") return blackjackBox.prefill(b);
+    if (b.game === "hilo") return hiloBox.prefill(b);
     if (b.game === "bayou" || b.game === "bayou-free") return bayouBox.prefill(b);
     v.server.value = b.serverSeed ?? "";
     v.client.value = b.clientSeed;
@@ -1114,6 +1121,8 @@ export function createHistory({ os, onSignedOut }) {
         h("td", { class: "n" }, num(b.amount)),
         h("td", {}, b.game === "mines"
           ? `Mines ${b.detail.mines} · ${b.detail.outcome === "bust" ? "hit a mine" : `${b.detail.revealed.length} safe`}`
+          : b.game === "hilo"
+            ? hiloHistoryText(b)
           : b.game === "blackjack"
             ? `Blackjack · ${b.detail.hands.map((x) => x.result).join(", ")}${b.detail.insurance ? " · insured" : ""}`
           : b.game === "keno"
@@ -1123,12 +1132,12 @@ export function createHistory({ os, onSignedOut }) {
             : b.game === "dice"
               ? `Dice · rolled ${(b.detail.roll / 100).toFixed(2)} · ${b.detail.direction} ${(b.detail.target / 100).toFixed(2)}`
               : `Plinkko ${b.detail.rows} · ${b.detail.risk}`),
-        h("td", { title: exact(b.multiplierBp) }, b.game === "bayou-free" ? "FREE" : b.game === "dice" ? `${Number((b.multiplierBp / BP).toFixed(2))}x` : b.game === "mines" ? minesMult(b.multiplierBp) : shortMultiplier(b.multiplierBp)),
+        h("td", { title: exact(b.multiplierBp) }, b.game === "bayou-free" ? "FREE" : b.game === "dice" ? `${Number((b.multiplierBp / BP).toFixed(2))}x` : b.game === "mines" || b.game === "hilo" ? minesMult(b.multiplierBp) : shortMultiplier(b.multiplierBp)),
         h("td", { class: "n won", title: bonus ? [bonus.vipBp ? `${bonus.vip} +${pctBp(bonus.vipBp)}` : "", bonus.fullCardBp ? `Full card +${pctBp(bonus.fullCardBp)}` : ""].filter(Boolean).join(", ") : "" }, b.bonus ? `+${num(b.bonus)}` : ""),
         h("td", { class: `n ${net >= 0 ? "won" : "lost"}` }, `${net >= 0 ? "+" : "−"}${num(Math.abs(net))}`),
         h("td", {}, h("button", { class: "link", type: "button", onclick: () => verifyBet(os, b) }, "Verify"))));
     }
-    if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 7 }, "No bets yet. Go play Plinkko, Mines, Keno, Blackjack, Bayou Big Wheel or Dice!")));
+    if (!body.children.length) body.append(h("tr", {}, h("td", { colspan: 7 }, "No bets yet. Go play Hilo, Plinkko, Mines, Keno, Blackjack, Bayou Big Wheel or Dice!")));
   }
   const unwatch = watchTheme();
   void load(false);

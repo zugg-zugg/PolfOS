@@ -435,6 +435,35 @@ CREATE TABLE backshot_tournament_entries (
 );
 ALTER TABLE backshot_matches ADD COLUMN show_by INTEGER;
 `,
+  // 13: Hilo rounds. The cards to come never leave the server until the round ends. A called shot's
+  // stake, table multiplier and bonus are kept on the round; the bonus is paid the moment the mark is hit.
+  `
+CREATE TABLE hilo_rounds (
+  id INTEGER PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  amount INTEGER NOT NULL,
+  seed_id INTEGER NOT NULL REFERENCES seeds (id),
+  nonce INTEGER NOT NULL,
+  house_edge_bp INTEGER NOT NULL,
+  max_multiplier INTEGER NOT NULL,
+  max_payout INTEGER NOT NULL,
+  shot_mark INTEGER NOT NULL DEFAULT 0,
+  shot_stake INTEGER NOT NULL DEFAULT 0,
+  shot_bp INTEGER NOT NULL DEFAULT 0,
+  shot_paid INTEGER NOT NULL DEFAULT 0,
+  shot_hit_at INTEGER,
+  actions TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL,
+  request_id TEXT,
+  ip TEXT,
+  bet_id INTEGER REFERENCES bets (id),
+  started_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  ended_at INTEGER
+);
+CREATE UNIQUE INDEX hilo_open_round ON hilo_rounds (user_id) WHERE status = 'open';
+CREATE INDEX hilo_rounds_status ON hilo_rounds (status, updated_at);
+`,
 ];
 
 export interface Player {

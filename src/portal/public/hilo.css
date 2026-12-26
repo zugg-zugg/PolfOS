@@ -1,0 +1,94 @@
+/* Hilo, in the casino's UI kit (casino.css holds the tokens; mines.css the heads-up row and big button). The cards are our own, drawn in CSS. */
+.pc.hilo { display: flex; flex-direction: column; background: var(--beige); outline: none; }
+.pc.hilo .hl-board { display: flex; flex-direction: column; gap: 8px; padding-bottom: 8px; min-height: 330px;
+  background: radial-gradient(ellipse at 50% 40%, var(--felt-light), var(--felt) 75%); }
+.pc.hilo .mhud .led { position: static; font-size: 24px; min-width: 110px; text-align: center; color: var(--led); text-shadow: 0 0 6px #f00; letter-spacing: 2px; }
+
+/* The table: Higher on the left, the face-up card and the deck in the middle, Lower on the right. */
+.pc .hl-table { flex: 1; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; gap: 12px; padding: 4px 14px; }
+.pc .hl-deck { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.pc .hl-face { position: relative; width: 112px; height: 158px; }
+.pc .hl-face .hl-card { position: absolute; left: 0; top: 0; z-index: 1; }
+.pc .hl-face .hl-pile { left: 6px; top: 5px; z-index: 0; }
+.pc .hl-skip { min-width: 110px; }
+
+/* A card: rank in two corners, the suit large in the middle. */
+.pc .hl-card { position: relative; flex: none; width: 104px; height: 150px; box-sizing: border-box; border-radius: 8px; border: 1px solid #999; background: #fff;
+  color: #111; font: bold 22px Georgia, serif; box-shadow: 2px 3px 6px #0008; display: flex; flex-direction: column; }
+.pc .hl-card.red { color: #c00; }
+.pc .hl-card .hl-rank { padding: 4px 0 0 7px; line-height: 1; }
+.pc .hl-card .hl-rank.hl-flip { align-self: flex-end; padding: 0 7px 4px 0; transform: rotate(180deg); }
+.pc .hl-card .hl-suit { flex: 1; display: grid; place-items: center; font-size: 54px; line-height: 1; }
+.pc .hl-card.back { border: 4px solid #fff; outline: 1px solid #999;
+  background: repeating-linear-gradient(45deg, var(--navy) 0 6px, #2a2a8e 6px 12px), var(--navy); }
+.pc .hl-card.back::after { content: "★"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--gold); font-size: 30px; text-shadow: 1px 1px #000; }
+.pc .hl-card.lost { box-shadow: 0 0 0 3px var(--red), 0 0 14px var(--led); }
+.pc .hl-card.deal { animation: pc-hlflip .28s ease-out; }
+@keyframes pc-hlflip { from { transform: rotateY(90deg) translateX(-10px); } to { transform: none; } }
+
+/* The guess buttons: big bevelled tiles, green going up, red going down. */
+.pc .hl-guess { width: 100%; max-width: 190px; min-height: 104px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  border: 2px solid; border-radius: 6px; color: #fff; text-shadow: 1px 1px #0008; cursor: pointer; font: 12px Tahoma; }
+.pc .hl-guess.hi { border-color: #8fe08f #0b4a0b #0b4a0b #8fe08f; background: linear-gradient(#4cb83a, #2f962f 50%, #1d6612); }
+.pc .hl-guess.lo { border-color: #ff9a9a #5a0a0a #5a0a0a #ff9a9a; background: linear-gradient(#e0483a, #c0281f 50%, #8a140f); }
+.pc .hl-guess b { font: bold 15px Tahoma; }
+.pc .hl-guess small { font: bold 12px Tahoma; color: var(--gold); }
+.pc .hl-guess .hl-icon { font-size: 26px; line-height: 1; }
+.pc .hl-guess:not(:disabled):hover { box-shadow: inset 0 0 0 3px #F8B636; }
+.pc .hl-guess:not(:disabled):active { transform: translateY(1px); }
+.pc .hl-guess:disabled { filter: grayscale(.7); opacity: .6; cursor: default; }
+.pc .hl-guess:focus-visible { outline: 2px dotted #fff; outline-offset: 2px; }
+
+/* The called shot: a marquee strip with a pip per right guess. */
+.pc .hl-shot { align-self: center; display: flex; align-items: center; gap: 10px; padding: 4px 12px; border: 2px solid var(--gold); border-radius: 4px;
+  background: #000a; color: #fff; font: bold 12px Tahoma; text-shadow: 1px 1px #000; }
+.pc .hl-shot .lbl { color: var(--gold); letter-spacing: 2px; font: bold 11px Verdana; }
+.pc .hl-pips { display: flex; gap: 3px; flex-wrap: wrap; max-width: 260px; }
+.pc .hl-pips i { width: 10px; height: 10px; border-radius: 50%; background: #333; box-shadow: inset 1px 1px 2px #000; }
+.pc .hl-pips i.on { background: radial-gradient(circle at 35% 30%, #fff6b0, var(--gold) 60%, #b8860b); box-shadow: 0 0 5px var(--gold); }
+.pc .hl-shot.hit { border-color: #3f3; animation: pc-hlglow 1s ease-in-out 3; }
+.pc .hl-shot.hit span:last-child { color: #8f8; }
+.pc .hl-shot.missed { border-color: var(--red); opacity: .8; }
+@keyframes pc-hlglow { 50% { box-shadow: 0 0 16px var(--gold); } }
+
+/* The trail of cards this round, newest on the right. */
+.pc .hl-trail { display: flex; gap: 6px; align-items: flex-end; overflow-x: auto; margin: 0 10px; padding: 6px 8px; min-height: 76px;
+  background: #0004; border: 1px solid #0006; border-radius: 4px; scrollbar-width: thin; }
+.pc .hl-trail .hl-empty { margin: auto; color: #c9f5c9; font: 12px Tahoma; }
+.pc .hl-step { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; flex: none; }
+.pc .hl-step small { color: #fff; font: bold 10px Tahoma; text-shadow: 1px 1px #000; }
+.pc .hl-step .hl-act { position: absolute; left: -8px; top: 14px; z-index: 1; width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--gold); color: #3a2600; font: bold 9px Tahoma; box-shadow: 0 0 0 1px #8a6a00; }
+.pc .hl-step.lost .hl-act { background: var(--red); color: #fff; }
+.pc .hl-step.lost small { color: #ff8080; }
+.pc .hl-step.skipped .hl-card { opacity: .55; }
+.pc .hl-card.mini { width: 34px; height: 48px; border-radius: 4px; font-size: 11px; box-shadow: 1px 1px 2px #0008; }
+.pc .hl-card.mini .hl-rank { padding: 2px 0 0 3px; }
+.pc .hl-card.mini .hl-rank.hl-flip { display: none; }
+.pc .hl-card.mini .hl-suit { font-size: 18px; }
+.pc .hl-step.lost .hl-card { box-shadow: 0 0 0 2px var(--red); }
+
+/* Call your shot, under the bet. */
+.pc .hl-call { margin-top: 8px; padding: 6px 8px; }
+.pc .hl-call label { font-size: 12px; }
+.pc .hl-call select { margin: 0 2px; }
+
+@media (prefers-reduced-motion: reduce) { .pc .hl-card.deal, .pc .hl-shot.hit { animation: none; } }
+
+/* Phones: smaller cards and buttons, and the window scrolls. */
+@media (max-width: 760px) {
+  .pc.hilo { height: auto; min-height: 100%; }
+  .pc .hl-table { gap: 6px; padding: 4px 6px; }
+  .pc .hl-face { width: 82px; height: 118px; }
+  .pc .hl-face .hl-card:not(.mini) { width: 76px; height: 110px; font-size: 17px; }
+  .pc .hl-face .hl-suit { font-size: 38px; }
+  .pc .hl-guess { min-height: 84px; }
+  .pc .hl-guess b { font-size: 12px; }
+}
+
+/* Christmas: candy-cane card backs, a red and green marquee, and holly-red Lower. */
+body[data-casino-theme="christmas"] .pc .hl-card.back { background: repeating-linear-gradient(45deg, #b3001b 0 6px, #fff 6px 12px), #b3001b; }
+body[data-casino-theme="christmas"] .pc .hl-card.back::after { content: "❄"; color: #fff; text-shadow: 0 0 4px #0f6a2b, 1px 1px #000; }
+body[data-casino-theme="christmas"] .pc .hl-shot { border-image: repeating-linear-gradient(90deg, #b3001b 0 8px, #fff 8px 16px, #0f6a2b 16px 24px) 2; }
+body[data-casino-theme="christmas"] .pc .hl-guess.lo { background: linear-gradient(#d6283a, #b3001b 50%, #7a0012); }
+body[data-casino-theme="christmas"] .pc .hl-pips i.on { background: radial-gradient(circle at 35% 30%, #fff, #e33 60%, #900); box-shadow: 0 0 5px #f66; }
