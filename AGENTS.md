@@ -30,7 +30,8 @@ separate project in a separate repo (`polfwack-casino`). Don't change it from he
   Tahoma/Verdana/Trebuchet fonts, LED counters, scrolling tickers, "under construction" banners,
   visitor counters, 88×31 badges.
 - **The casino replaces the Discord casino bot** at the start of the next season in **January 2027**.
-  Until then the web casino's chips and data are completely separate from the bot's. Nothing connects them.
+  The web casino's chips and data are completely separate from the bot's, before and after. Nothing connects them:
+  Season 1 starts fresh with the web casino's own chips, and the Discord casino bot is retired.
 - **The casino is player-vs-player and seasonal.** Chips are play money with no cash value. Everyone
   starts a season with the same chips (default 20,000), and whoever holds the most when it ends wins.
   Players tied for the most chips share the win. At a season reset, XP and VIP level carry over and

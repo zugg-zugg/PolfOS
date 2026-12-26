@@ -373,17 +373,17 @@ To feed Loki and Grafana later, either:
 2. **Pull:** a collector calls `GET /api/admin/casino/events?after=<last id>` (admin session) and
    pages through; IDs never repeat or skip.
 
-## The January cutover (plan)
+## The January launch (plan)
 
-Until then the casino uses test chips in its own database, apart from the Discord casino's economy.
+The owner decided this on 2026-12-24. The web casino stays on its own: it keeps its own chips and database,
+and nothing connects it to the Discord casino bot's economy. Season 1 is a fresh start for everyone.
 
 1. Announce the date. Before it, export `casino.db` for the record.
-2. Stop the Test Season from the Seasons tab (or let it end at its end time). Test chips are **not** converted: they were free and
-   grew with testing. Bets, seeds, standings and events stay for audit.
-3. Switch the wallet: the ledger's `move()` becomes calls to the real economy (same kinds: bet,
-   payout, bonus, daily, season, grant), behind the same transaction rules. The games, seeds and
-   logs don't change.
-4. Create the first real season from the Seasons tab, with its dates and starting chips.
+2. Stop the Test Season from the Seasons tab (or let it end at its end time). Test chips are **not** carried
+   over: they were free and grew with testing. Bets, seeds, standings and events stay for audit. XP and VIP
+   level carry over, as at every season reset.
+3. Create Season 1 from the Seasons tab, with its dates and starting chips (20,000 by default).
+4. Retire the Discord casino bot (it's in its own repo, `polfwack-casino`).
 
 ## Mines
 
@@ -641,8 +641,7 @@ Player-vs-player 8-ball. The house takes nothing and VIP and punch card bonuses 
   - **Events:** `backshot.open`, `backshot.join`, `backshot.end`, `backshot.flag`, `backshot.xp`.
 - **The table window** (`src/portal/public/backshot.js` and `.css`, shared drawing and the rack check in
   `backshot-shared.js`): a lobby with Tables, Watch, Leaderboard, My Stats and Rules tabs, and the table
-  itself. Players aim with the pointer (click to lock, arrow keys to fine-tune), set power and spin, and
-  shoot. On the 8 they click a pocket to call it. Everyone at the table plays back the same frames from
+  itself. Players drag back to shoot (see **Shooting** below) and set spin. On the 8 they click a pocket to call it. Everyone at the table plays back the same frames from
   the match stream (`/api/casino/backshot/events?id=`). Each stream gets the match with its own seat in
   `you`; the game itself sends it with `you: null`. The cloth and rail colours are CSS variables
   (`--bs-felt` and friends), so each theme can repaint the table.
